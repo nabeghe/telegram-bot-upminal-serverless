@@ -1,0 +1,221 @@
+import { db } from 'sdk';
+import { eq } from 'sdk/db';
+import { managedBots } from '../../tgcloud/schema.js';
+import { BotApiClient } from '../core/telegram/BotApiClient.js';
+import { richMessage, inlineKeyboard } from '../core/ui/RichMessage.js';
+import { normalizeLang, i18n } from '../core/i18n/I18n.js';
+import { formatUploaderMessage } from './MessageFormatter.js';
+import { forceJoinService } from './ForceJoinService.js';
+
+/**
+ * Lightweight Anti-Ban Relay / Redirector Bot Handler.
+ * Never sends media files; optionally enforces Force-Join (`applyOn: 'relay' | 'both'`),
+ * then redirects `/start <payload>` traffic to the active target Uploader Bot.
+ */
+export class RelayHandler {
+  async handle({ bot, botSettings, platformSettings = {}, client, update }) {
+    if (update?.callback_query) {
+      await this._handleCallback({ bot, botSettings, platformSettings, client, callbackQuery: update.callback_query });
+      return;
+    }
+
+    const message = update?.message;
+    if (!message || message.chat?.type !== 'private') return;
+
+    const chatId = message.chat.id;
+    const from = message.from || message.chat;
+    const userId = Number(from?.id || chatId);
+    const userName = [from?.first_name, from?.last_name].filter(Boolean).join(' ') || from?.username || String(chatId);
+    const lang = normalizeLang(from?.language_code, botSettings.language || 'fa');
+    const text = (message.text || '').trim();
+
+    const targetBot = await this._resolveTarget(bot);
+    if (!targetBot) {
+      await client.sendMessage({
+        chat_id: chatId,
+        ...richMessage().quote(i18n.t('uploader:relay_no_target', {}, lang)).build(),
+      });
+      return;
+    }
+
+    const match = text.match(/^\/start(?:@\S+)?\s+(\S+)/i);
+    if (match) {
+      const payload = match[1].trim();
+      await this._sendRedirectWithForceJoin({
+        bot,
+        targetBot,
+        botSettings,
+        platformSettings,
+        client,
+        chatId,
+        userId,
+        userName,
+        payload,
+        lang,
+        isConfirmClick: false,
+      });
+      return;
+    }
+
+    const mainLink = `https://t.me/${targetBot.username}`;
+    const welcomeText = formatUploaderMessage(
+      'relay_welcome_message',
+      {
+        user_name: userName,
+        bot_username: targetBot.username,
+        relay_username: bot.username,
+        link: mainLink,
+        secret: '',
+      },
+      botSettings,
+      lang,
+    );
+    const kb = inlineKeyboard()
+      .url(i18n.t('uploader:relay_welcome_button', {}, lang), mainLink, { style: 'primary' })
+      .row();
+
+    await client.sendMessage({
+      chat_id: chatId,
+      ...richMessage().raw(welcomeText).build(),
+      reply_markup: kb.buildMarkup(),
+    });
+  }
+
+  async _resolveTarget(bot) {
+    if (!bot.targetBotId) return null;
+    const targetBot = await db
+      .select()
+      .from(managedBots)
+      .where(eq(managedBots.botId, Number(bot.targetBotId)))
+      .get();
+    if (!targetBot || !targetBot.username || targetBot.status !== 'active') return null;
+    return targetBot;
+  }
+
+  async _handleCallback({ bot, botSettings, platformSettings, client, callbackQuery }) {
+    if (callbackQuery.message?.chat?.type && callbackQuery.message.chat.type !== 'private') return;
+    const data = callbackQuery.data || '';
+    if (!data.startsWith('verify:')) return;
+
+    const chatId = callbackQuery.message?.chat?.id || callbackQuery.from.id;
+    const userId = Number(callbackQuery.from.id);
+    const userName =
+      [callbackQuery.from.first_name, callbackQuery.from.last_name].filter(Boolean).join(' ') ||
+      callbackQuery.from.username ||
+      String(userId);
+    const lang = normalizeLang(callbackQuery.from.language_code, botSettings.language || 'fa');
+    const payload = data.slice(7);
+
+    const targetBot = await this._resolveTarget(bot);
+    if (!targetBot) {
+      await client.answerCallbackQuery({
+        callback_query_id: callbackQuery.id,
+        text: i18n.t('uploader:relay_no_target', {}, lang),
+        show_alert: true,
+      });
+      return;
+    }
+
+    const passed = await this._sendRedirectWithForceJoin({
+      bot,
+      targetBot,
+      botSettings,
+      platformSettings,
+      client,
+      chatId,
+      userId,
+      userName,
+      payload,
+      lang,
+      isConfirmClick: true,
+      promptMessageId: callbackQuery.message?.message_id || null,
+    });
+
+    await client.answerCallbackQuery({
+      callback_query_id: callbackQuery.id,
+      text: passed ? '✅' : i18n.t('uploader:still_not_joined', {}, lang),
+      show_alert: !passed,
+    });
+  }
+
+  async _sendRedirectWithForceJoin({
+    bot,
+    targetBot,
+    botSettings,
+    platformSettings,
+    client,
+    chatId,
+    userId,
+    userName,
+    payload,
+    lang,
+    isConfirmClick,
+    promptMessageId = null,
+  }) {
+    const targetClient = targetBot.token ? new BotApiClient(targetBot.token) : null;
+    const check = await forceJoinService.checkAll({
+      bot: targetBot,
+      botSettings,
+      platformSettings,
+      client,
+      fallbackClient: targetClient,
+      userId,
+      role: 'relay',
+      isConfirmClick,
+    });
+
+    if (!check.passed) {
+      const prompt = forceJoinService.buildPromptPayload({
+        type: check.type,
+        channels: check.channels,
+        secret: payload,
+        userName,
+        bot: targetBot,
+        botSettings,
+        platformSettings,
+        lang,
+      });
+      if (promptMessageId) {
+        try {
+          await client.editMessageText({ chat_id: chatId, message_id: promptMessageId, ...prompt });
+          return false;
+        } catch {}
+      }
+      await client.sendMessage({ chat_id: chatId, ...prompt });
+      return false;
+    }
+
+    if (promptMessageId) {
+      try {
+        await client.deleteMessage({ chat_id: chatId, message_id: promptMessageId });
+      } catch {}
+    }
+
+    const targetLink = `https://t.me/${targetBot.username}?start=${encodeURIComponent(payload)}`;
+    const vars = {
+      user_name: userName,
+      bot_username: targetBot.username,
+      relay_username: bot.username,
+      link: targetLink,
+      secret: payload,
+    };
+
+    const msgText = formatUploaderMessage('relay_redirect_message', vars, botSettings, lang);
+    const btnText =
+      formatUploaderMessage('relay_button_text', vars, botSettings, lang).trim() ||
+      i18n.t('uploader:relay_button_text', {}, lang);
+
+    const kb = inlineKeyboard()
+      .url(btnText, targetLink, { style: 'primary' })
+      .row();
+
+    await client.sendMessage({
+      chat_id: chatId,
+      ...richMessage().raw(msgText).build(),
+      reply_markup: kb.buildMarkup(),
+    });
+    return true;
+  }
+}
+
+export const relayHandler = new RelayHandler();

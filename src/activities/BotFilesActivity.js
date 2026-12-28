@@ -1,0 +1,368 @@
+import { db, api } from 'sdk';
+import { eq, and, desc, ne } from 'sdk/db';
+import { managedBots, botFiles } from '../../tgcloud/schema.js';
+import { Activity } from '../core/activity/Activity.js';
+import { i18n } from '../core/i18n/I18n.js';
+import { richMessage, inlineKeyboard } from '../core/ui/RichMessage.js';
+import { deleteFileCascade, resolvePublicBotUsername } from '../services/ManagedBotService.js';
+
+const PAGE_SIZE = 6;
+
+export class BotFilesActivity extends Activity {
+  constructor() {
+    super('bot_files', { showDefaultNav: true });
+  }
+
+  async _loadBot(ctx) {
+    return db
+      .select()
+      .from(managedBots)
+      .where(and(eq(managedBots.botId, Number(this.state.botId)), eq(managedBots.ownerUserId, Number(ctx.userId))))
+      .get();
+  }
+
+  async render(ctx) {
+    const lang = ctx.lang || 'fa';
+    const bot = await this._loadBot(ctx);
+    if (!bot) return { ...richMessage().text(i18n.t('core:errors.unknown_action', {}, lang)).build(), keyboard: [] };
+
+    if (this.state.step === 'edit_delete') {
+      return {
+        ...richMessage()
+          .header('⏱', i18n.t('manager:files.btn_edit_delete', {}, lang))
+          .quote(i18n.t('manager:files.ask_delete_sec', {}, lang))
+          .build(),
+        keyboard: [],
+      };
+    }
+    if (this.state.step === 'edit_caption') {
+      return {
+        ...richMessage()
+          .header('✏️', i18n.t('manager:files.btn_edit_caption', {}, lang))
+          .quote(i18n.t('manager:files.ask_caption', {}, lang))
+          .build(),
+        keyboard: [],
+      };
+    }
+    if (this.state.step === 'edit_password') {
+      return {
+        ...richMessage()
+          .header('🔐', i18n.t('manager:files.btn_edit_password', {}, lang))
+          .quote(i18n.t('manager:files.ask_password', {}, lang))
+          .build(),
+        keyboard: [],
+      };
+    }
+    if (this.state.step === 'edit_max_dl') {
+      return {
+        ...richMessage()
+          .header('🔢', i18n.t('manager:files.btn_edit_max_dl', {}, lang))
+          .quote(i18n.t('manager:files.ask_max_dl', {}, lang))
+          .build(),
+        keyboard: [],
+      };
+    }
+    if (this.state.step === 'edit_expires') {
+      return {
+        ...richMessage()
+          .header('⏳', i18n.t('manager:files.btn_edit_expires', {}, lang))
+          .quote(i18n.t('manager:files.ask_expires', {}, lang))
+          .build(),
+        keyboard: [],
+      };
+    }
+
+    if (this.state.fileId) {
+      const file = await db
+        .select()
+        .from(botFiles)
+        .where(and(eq(botFiles.id, Number(this.state.fileId)), eq(botFiles.botId, bot.botId)))
+        .get();
+      if (!file) {
+        this.state.fileId = null;
+      } else {
+        const publicUsername = await resolvePublicBotUsername(bot);
+        const link = `https://t.me/${publicUsername}?start=${file.secret}`;
+        const delText =
+          file.deleteAfterSeconds === null || file.deleteAfterSeconds === undefined
+            ? 'Default'
+            : file.deleteAfterSeconds === 0
+              ? i18n.t('manager:settings.disabled_val', {}, lang)
+              : i18n.t('manager:settings.seconds_val', { sec: file.deleteAfterSeconds }, lang);
+
+        const protectText =
+          file.protectContent === null || file.protectContent === undefined
+            ? i18n.t('manager:files.protect_inherit', {}, lang)
+            : i18n.t(`core:status.${file.protectContent ? 'enabled' : 'disabled'}`, {}, lang);
+
+        const msg = richMessage()
+          .header('📁', i18n.t('manager:files.detail_title', { id: file.id }, lang))
+          .card([
+            { icon: '📦', label: i18n.t('manager:files.label_type', {}, lang), value: file.mediaType },
+            { icon: '📝', label: i18n.t('manager:files.label_name', {}, lang), value: file.fileName || file.secret, code: true },
+            { icon: '📥', label: i18n.t('manager:files.label_downloads', {}, lang), value: file.downloadCount || 0 },
+            { icon: '⏱', label: i18n.t('manager:files.label_delete_sec', {}, lang), value: delText },
+            { icon: '🔒', label: i18n.t('manager:files.label_protect', {}, lang), value: protectText },
+            {
+              icon: '🔐',
+              label: i18n.t('manager:files.label_password', {}, lang),
+              value: file.password ? file.password : i18n.t('manager:settings.disabled_val', {}, lang),
+              code: Boolean(file.password),
+            },
+            {
+              icon: '🔢',
+              label: i18n.t('manager:files.label_max_dl', {}, lang),
+              value: file.maxDownloads > 0 ? file.maxDownloads : '∞',
+            },
+            {
+              icon: '⏳',
+              label: i18n.t('manager:files.label_expires', {}, lang),
+              value: file.expiresAt > 0 ? new Date(file.expiresAt * 1000).toISOString().slice(0, 16).replace('T', ' ') : '∞',
+            },
+            { icon: '🛡', label: i18n.t('manager:files.label_health', {}, lang), value: i18n.t(`core:status.${file.vaultStatus || 'healthy'}`, {}, lang) },
+            { icon: '📡', label: i18n.t('manager:files.label_status', {}, lang), value: i18n.t(`core:status.${file.isActive ? 'enabled' : 'disabled'}`, {}, lang) },
+            { icon: '🔗', label: i18n.t('manager:files.label_link', {}, lang), value: link, code: true },
+          ])
+          .build();
+
+        const kb = inlineKeyboard()
+          .copy(i18n.t('manager:files.btn_copy_link', {}, lang), link, { style: 'primary' })
+          .row()
+          .button(i18n.t('manager:files.btn_edit_delete', {}, lang), 'file:edit_delete')
+          .button(i18n.t('manager:files.btn_edit_caption', {}, lang), 'file:edit_caption')
+          .row()
+          .button(i18n.t('manager:files.btn_toggle_protect', {}, lang), 'file:toggle_protect')
+          .button(i18n.t('manager:files.btn_edit_password', {}, lang), 'file:edit_password')
+          .row()
+          .button(i18n.t('manager:files.btn_edit_max_dl', {}, lang), 'file:edit_max_dl')
+          .button(i18n.t('manager:files.btn_edit_expires', {}, lang), 'file:edit_expires')
+          .row()
+          .button(i18n.t('manager:files.btn_toggle_active', {}, lang), 'file:toggle')
+          .button(i18n.t('manager:files.btn_delete', {}, lang), 'file:delete', { style: 'danger' })
+          .row()
+          .button(i18n.t('core:nav.back', {}, lang), 'file:list')
+          .row();
+
+        return { ...msg, keyboard: kb.buildRows() };
+      }
+    }
+
+    const filter = this.state.filter || 'all';
+    const page = Math.max(0, Number(this.state.page || 0));
+    const whereClause =
+      filter === 'issues'
+        ? and(eq(botFiles.botId, bot.botId), ne(botFiles.vaultStatus, 'healthy'))
+        : eq(botFiles.botId, bot.botId);
+
+    const files = await db
+      .select()
+      .from(botFiles)
+      .where(whereClause)
+      .orderBy(desc(botFiles.createdAt))
+      .all();
+
+    const msgBuilder = richMessage().header('📁', i18n.t('manager:files.title', { username: bot.username }, lang));
+    const kb = inlineKeyboard()
+      .button(i18n.t('manager:files.filter_all', {}, lang), 'file:filter:all', { style: filter === 'all' ? 'primary' : undefined })
+      .button(i18n.t('manager:files.filter_issues', {}, lang), 'file:filter:issues', { style: filter === 'issues' ? 'danger' : undefined })
+      .row();
+
+    if (files.length === 0) {
+      msgBuilder.quote(i18n.t('manager:files.empty', { username: bot.username }, lang));
+      return { ...msgBuilder.build(), keyboard: kb.buildRows() };
+    }
+
+    const totalPages = Math.max(1, Math.ceil(files.length / PAGE_SIZE));
+    const safePage = Math.min(page, totalPages - 1);
+    const slice = files.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);
+
+    for (const f of slice) {
+      const icon = f.vaultStatus === 'healthy' ? '📄' : '⚠️';
+      const label = `${icon} #${f.id} ${(f.fileName || f.secret).slice(0, 24)} (${f.downloadCount || 0}⬇)`;
+      kb.button(label, `file:open:${f.id}`).row();
+    }
+
+    if (totalPages > 1) {
+      if (safePage > 0) kb.button(i18n.t('core:nav.prev', {}, lang), `file:page:${safePage - 1}`);
+      if (safePage < totalPages - 1) kb.button(i18n.t('core:nav.next', {}, lang), `file:page:${safePage + 1}`);
+      kb.row();
+    }
+
+    return { ...msgBuilder.build(), keyboard: kb.buildRows() };
+  }
+
+  async onCallback(callbackQuery, ctx) {
+    const lang = ctx.lang || 'fa';
+    const data = callbackQuery.data || '';
+    const bot = await this._loadBot(ctx);
+    if (!bot) return false;
+
+    if (data.startsWith('file:filter:')) {
+      await ctx.navigation.updateState(ctx.chatId, { filter: data.split(':')[2], page: 0, fileId: null });
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
+    if (data.startsWith('file:page:')) {
+      await ctx.navigation.updateState(ctx.chatId, { page: Number(data.split(':')[2] || 0) });
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
+    if (data.startsWith('file:open:')) {
+      await ctx.navigation.updateState(ctx.chatId, { fileId: Number(data.split(':')[2]), step: null });
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
+    if (data === 'file:list') {
+      await ctx.navigation.updateState(ctx.chatId, { fileId: null, step: null });
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
+    if (data === 'file:toggle' && this.state.fileId) {
+      const f = await db
+        .select()
+        .from(botFiles)
+        .where(and(eq(botFiles.id, Number(this.state.fileId)), eq(botFiles.botId, bot.botId)))
+        .get();
+      if (f) {
+        await db.update(botFiles).set({ isActive: !f.isActive, updatedAt: new Date() }).where(eq(botFiles.id, f.id)).run();
+      }
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
+    if (data === 'file:edit_delete' && this.state.fileId) {
+      await ctx.navigation.updateState(ctx.chatId, { step: 'edit_delete' });
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
+    if (data === 'file:edit_caption' && this.state.fileId) {
+      await ctx.navigation.updateState(ctx.chatId, { step: 'edit_caption' });
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
+    if (data === 'file:edit_password' && this.state.fileId) {
+      await ctx.navigation.updateState(ctx.chatId, { step: 'edit_password' });
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
+    if (data === 'file:edit_max_dl' && this.state.fileId) {
+      await ctx.navigation.updateState(ctx.chatId, { step: 'edit_max_dl' });
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
+    if (data === 'file:edit_expires' && this.state.fileId) {
+      await ctx.navigation.updateState(ctx.chatId, { step: 'edit_expires' });
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
+    if (data === 'file:toggle_protect' && this.state.fileId) {
+      const f = await db
+        .select()
+        .from(botFiles)
+        .where(and(eq(botFiles.id, Number(this.state.fileId)), eq(botFiles.botId, bot.botId)))
+        .get();
+      if (f) {
+        // Cycle: null (inherit) -> true (protected) -> false (allowed) -> null
+        const nextVal = f.protectContent === null || f.protectContent === undefined
+          ? true
+          : f.protectContent === true
+            ? false
+            : null;
+        await db.update(botFiles).set({ protectContent: nextVal, updatedAt: new Date() }).where(eq(botFiles.id, f.id)).run();
+      }
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
+    if (data === 'file:delete' && this.state.fileId) {
+      await deleteFileCascade(bot.botId, this.state.fileId);
+      await api.answerCallbackQuery({
+        callback_query_id: callbackQuery.id,
+        text: i18n.t('manager:files.deleted_ok', {}, lang),
+      });
+      await ctx.navigation.updateState(ctx.chatId, { fileId: null, step: null });
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
+    return false;
+  }
+
+  async onMessage(message, ctx) {
+    const lang = ctx.lang || 'fa';
+    const text = (message.text || '').trim();
+    if (!text || !this.state.fileId) return false;
+
+    if (this.state.step === 'edit_delete') {
+      const val = Number(text);
+      if (!Number.isFinite(val) || val < -1) {
+        await api.sendMessage({ chat_id: ctx.chatId, ...richMessage().text(i18n.t('core:errors.invalid_input', {}, lang)).build() });
+        return true;
+      }
+      await db
+        .update(botFiles)
+        .set({ deleteAfterSeconds: val === -1 ? null : Math.floor(val), updatedAt: new Date() })
+        .where(eq(botFiles.id, Number(this.state.fileId)))
+        .run();
+      await ctx.navigation.updateState(ctx.chatId, { step: null });
+      await ctx.navigation.rerender(ctx.chatId, ctx, { forceNewMessage: true });
+      return true;
+    }
+
+    if (this.state.step === 'edit_caption') {
+      const caption = text.toLowerCase() === 'clear' ? null : text.slice(0, 1024);
+      await db
+        .update(botFiles)
+        .set({ caption, updatedAt: new Date() })
+        .where(eq(botFiles.id, Number(this.state.fileId)))
+        .run();
+      await ctx.navigation.updateState(ctx.chatId, { step: null });
+      await ctx.navigation.rerender(ctx.chatId, ctx, { forceNewMessage: true });
+      return true;
+    }
+
+    if (this.state.step === 'edit_password') {
+      const password = text.toLowerCase() === 'clear' ? null : text.slice(0, 64);
+      await db
+        .update(botFiles)
+        .set({ password, updatedAt: new Date() })
+        .where(eq(botFiles.id, Number(this.state.fileId)))
+        .run();
+      await ctx.navigation.updateState(ctx.chatId, { step: null });
+      await ctx.navigation.rerender(ctx.chatId, ctx, { forceNewMessage: true });
+      return true;
+    }
+
+    if (this.state.step === 'edit_max_dl') {
+      const val = Number(text);
+      if (!Number.isFinite(val) || val < 0) {
+        await api.sendMessage({ chat_id: ctx.chatId, ...richMessage().text(i18n.t('core:errors.invalid_input', {}, lang)).build() });
+        return true;
+      }
+      await db
+        .update(botFiles)
+        .set({ maxDownloads: Math.floor(val) === 0 ? null : Math.floor(val), updatedAt: new Date() })
+        .where(eq(botFiles.id, Number(this.state.fileId)))
+        .run();
+      await ctx.navigation.updateState(ctx.chatId, { step: null });
+      await ctx.navigation.rerender(ctx.chatId, ctx, { forceNewMessage: true });
+      return true;
+    }
+
+    if (this.state.step === 'edit_expires') {
+      const hours = Number(text);
+      if (!Number.isFinite(hours) || hours < 0) {
+        await api.sendMessage({ chat_id: ctx.chatId, ...richMessage().text(i18n.t('core:errors.invalid_input', {}, lang)).build() });
+        return true;
+      }
+      const expiresAt = hours === 0 ? null : Math.floor(Date.now() / 1000) + Math.floor(hours * 3600);
+      await db
+        .update(botFiles)
+        .set({ expiresAt, updatedAt: new Date() })
+        .where(eq(botFiles.id, Number(this.state.fileId)))
+        .run();
+      await ctx.navigation.updateState(ctx.chatId, { step: null });
+      await ctx.navigation.rerender(ctx.chatId, ctx, { forceNewMessage: true });
+      return true;
+    }
+
+    return false;
+  }
+}

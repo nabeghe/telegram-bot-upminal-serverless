@@ -1,0 +1,17 @@
+{
+  "$schema": "./node_modules/@tgcloud/cli/schema/tgcloud.json",
+  "static": {
+    "source": "dist",
+    "spa": true
+  },
+  "schedules": {
+    "poller-watchdog": {
+      "task": "pollerWatchdog",
+      "cron": "* * * * *"
+    },
+    "cleanup-deletions": {
+      "task": "cleanupDeletions",
+      "cron": "*/5 * * * *"
+    }
+  }
+}

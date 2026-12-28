@@ -1,0 +1,755 @@
+import { db } from 'sdk';
+import { eq, and, desc } from 'sdk/db';
+import {
+  managedBots,
+  botChats,
+  botAdmins,
+  botFiles,
+  botBatches,
+  botForceJoinChannels,
+  botForceJoinMembers,
+} from '../../tgcloud/schema.js';
+import { BotApiClient } from '../core/telegram/BotApiClient.js';
+import { normalizeLang, i18n } from '../core/i18n/I18n.js';
+import { richMessage, inlineKeyboard } from '../core/ui/RichMessage.js';
+import { rateLimiter } from '../core/limits/RateLimiter.js';
+import { mergeBotSettings, resolvePublicBotUsername } from '../services/ManagedBotService.js';
+import { formatUploaderMessage } from './MessageFormatter.js';
+import { generateBatchSecret } from './SecretGenerator.js';
+import { detectMedia, uploadHandler } from './UploadHandler.js';
+import { forceJoinService } from './ForceJoinService.js';
+import { fileDeliveryService } from './FileDeliveryService.js';
+import { relayHandler } from './RelayHandler.js';
+
+export class ManagedUpdateRouter {
+  async processUpdate(bot, update, platformSettings) {
+    const client = new BotApiClient(bot.token);
+    const botSettings = mergeBotSettings(bot.settings, platformSettings);
+
+    // Lightweight Anti-Ban Relay Bot mode
+    if (bot.role === 'relay') {
+      await relayHandler.handle({ bot, botSettings, platformSettings, client, update });
+      return;
+    }
+
+    if (update.my_chat_member) {
+      await this._handleMyChatMember(bot, update.my_chat_member);
+      return;
+    }
+
+    if (update.chat_member) {
+      await this._handleChatMember(bot, botSettings, platformSettings, client, update.chat_member);
+      return;
+    }
+
+    if (update.callback_query) {
+      await this._handleCallback(bot, botSettings, platformSettings, client, update.callback_query);
+      return;
+    }
+
+    if (update.message) {
+      await this._handleMessage(bot, botSettings, platformSettings, client, update.message);
+    }
+  }
+
+  async _upsertBotChat(botId, chat, user, defaultLang = 'fa') {
+    const chatId = Number(chat.id);
+    const isPrivate = chat.type === 'private';
+    const name = isPrivate
+      ? [user?.first_name, user?.last_name].filter(Boolean).join(' ') || user?.username || String(chatId)
+      : chat.title || String(chatId);
+    const username = isPrivate ? (user?.username || null) : (chat.username || null);
+    const lang = isPrivate ? normalizeLang(user?.language_code, defaultLang) : defaultLang;
+
+    const existing = await db
+      .select()
+      .from(botChats)
+      .where(and(eq(botChats.botId, botId), eq(botChats.chatId, chatId)))
+      .get();
+
+    if (existing) {
+      await db
+        .update(botChats)
+        .set({
+          name,
+          username,
+          status: 'active',
+          lastActiveAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(eq(botChats.id, existing.id))
+        .run();
+      return { ...existing, name, username, lang: normalizeLang(existing.languageCode, lang) };
+    }
+
+    try {
+      await db
+        .insert(botChats)
+        .values({
+          botId,
+          chatId,
+          type: chat.type || 'private',
+          username,
+          name,
+          languageCode: lang,
+          status: 'active',
+          isBanned: false,
+          lastActiveAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .run();
+    } catch {
+      // Concurrent insert for the same (botId, chatId) — update instead
+      await db
+        .update(botChats)
+        .set({
+          name,
+          username,
+          status: 'active',
+          lastActiveAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(and(eq(botChats.botId, botId), eq(botChats.chatId, chatId)))
+        .run();
+    }
+
+    return { botId, chatId, name, username, isBanned: false, pendingPayload: null, lang };
+  }
+
+  async _canUpload(bot, userId) {
+    if (Number(userId) === Number(bot.ownerUserId)) return true;
+    const row = await db
+      .select()
+      .from(botAdmins)
+      .where(and(eq(botAdmins.botId, bot.botId), eq(botAdmins.userId, Number(userId))))
+      .get();
+    return Boolean(row && row.canUpload);
+  }
+
+  async _handleMessage(bot, botSettings, platformSettings, client, message) {
+    if (message.chat?.type !== 'private' || !message.from) return;
+
+    const userRow = await this._upsertBotChat(bot.botId, message.chat, message.from, botSettings.language);
+    const lang = userRow.lang || botSettings.language || 'fa';
+    const chatId = message.chat.id;
+    const userId = message.from.id;
+
+    if (userRow.isBanned) {
+      await client.sendMessage({
+        chat_id: chatId,
+        ...richMessage().quote(i18n.t('uploader:banned', {}, lang)).build(),
+      });
+      return;
+    }
+
+    const canUpload = await this._canUpload(bot, userId);
+
+    // Rate limit non-uploader regular users via sdk/cache
+    if (!canUpload) {
+      const rl = await rateLimiter.check(`bot:${bot.botId}`, userId, platformSettings?.rateLimitPerMinute ?? 25);
+      if (!rl.allowed) {
+        await client.sendMessage({
+          chat_id: chatId,
+          ...richMessage().quote(i18n.t('core:errors.rate_limited', {}, lang)).build(),
+        });
+        return;
+      }
+    }
+
+    // 1. Authorized uploader sending media -> upload to vaults (or append to active batch)
+    if (canUpload && detectMedia(message)) {
+      const activeBatchId = userRow.pendingPayload?.startsWith('batch:')
+        ? Number(userRow.pendingPayload.slice(6))
+        : null;
+      await uploadHandler.handle({ bot, botSettings, client, message, lang, batchId: activeBatchId });
+      return;
+    }
+
+    const text = (message.text || '').trim();
+
+    // 2. `/start f-<secret>` or `/start b-<secret>` deep-link retrieval
+    if (text.startsWith('/start')) {
+      const payload = text.split(/\s+/)[1] || '';
+      if (payload.startsWith('f-') || payload.startsWith('b-')) {
+        await this._deliverWithForceJoin({
+          bot,
+          botSettings,
+          platformSettings,
+          client,
+          chatId,
+          userId,
+          userName: userRow.name,
+          secret: payload,
+          lang,
+          isConfirmClick: false,
+        });
+        return;
+      }
+
+      // Plain /start clears any pending password/batch state and shows welcome + buttons
+      if (userRow.pendingPayload) {
+        await db
+          .update(botChats)
+          .set({ pendingPayload: null, updatedAt: new Date() })
+          .where(and(eq(botChats.botId, bot.botId), eq(botChats.chatId, chatId)))
+          .run();
+      }
+      const key = canUpload ? 'admin_help' : 'welcome';
+      const replyText = formatUploaderMessage(
+        key,
+        { user_name: userRow.name, bot_username: bot.username },
+        botSettings,
+        lang,
+      );
+      const kb = inlineKeyboard();
+      if (canUpload) {
+        kb.button(i18n.t('uploader:btn_batch_start', {}, lang), 'batch:start', { style: 'success' })
+          .row()
+          .button(i18n.t('uploader:btn_my_files', {}, lang), 'myfiles', { style: 'primary' })
+          .row();
+      }
+      kb.button(i18n.t('core:lang.switch_btn', {}, lang), 'lang:toggle').row();
+      await client.sendMessage({
+        chat_id: chatId,
+        ...richMessage().raw(replyText).build(),
+        reply_markup: kb.buildMarkup(),
+      });
+      return;
+    }
+
+    if (canUpload && text === '/batch') {
+      await this._startBatchSession({ bot, client, chatId, userId, lang });
+      return;
+    }
+
+    if (canUpload && text === '/myfiles') {
+      await this._sendRecentUploaderFiles({ bot, client, chatId, userId, lang });
+      return;
+    }
+
+    // 2.5 Pending file password entry (`pwd:<secret>`)
+    if (text && userRow.pendingPayload?.startsWith('pwd:')) {
+      const secret = userRow.pendingPayload.slice(4);
+      const file = await db
+        .select()
+        .from(botFiles)
+        .where(and(eq(botFiles.botId, bot.botId), eq(botFiles.secret, secret)))
+        .get();
+
+      if (!file || !file.isActive) {
+        await db
+          .update(botChats)
+          .set({ pendingPayload: null, updatedAt: new Date() })
+          .where(and(eq(botChats.botId, bot.botId), eq(botChats.chatId, chatId)))
+          .run();
+        await client.sendMessage({
+          chat_id: chatId,
+          ...richMessage().quote(i18n.t('uploader:file_not_found', {}, lang)).build(),
+        });
+        return;
+      }
+
+      if (file.password && text !== file.password) {
+        await client.sendMessage({
+          chat_id: chatId,
+          ...richMessage().quote(i18n.t('uploader:password_wrong', {}, lang)).build(),
+        });
+        return;
+      }
+
+      // Password matched! Clear pending state, try deleting the user's password message for privacy, and deliver
+      await db
+        .update(botChats)
+        .set({ pendingPayload: null, updatedAt: new Date() })
+        .where(and(eq(botChats.botId, bot.botId), eq(botChats.chatId, chatId)))
+        .run();
+      try {
+        await client.deleteMessage({ chat_id: chatId, message_id: message.message_id });
+      } catch {}
+
+      await fileDeliveryService.deliver({ bot, botSettings, client, chatId, secret, lang });
+      return;
+    }
+
+    // 3. Uniform fallback reply for regular users
+    const fallbackText = formatUploaderMessage(
+      canUpload ? 'admin_help' : 'default_user',
+      { user_name: userRow.name, bot_username: bot.username },
+      botSettings,
+      lang,
+    );
+    await client.sendMessage({
+      chat_id: chatId,
+      ...richMessage().raw(fallbackText).build(),
+    });
+  }
+
+  async _handleCallback(bot, botSettings, platformSettings, client, callbackQuery) {
+    const data = callbackQuery.data || '';
+    const chat = callbackQuery.message?.chat || { id: callbackQuery.from.id, type: 'private' };
+    if (chat.type !== 'private') return;
+
+    const userRow = await this._upsertBotChat(bot.botId, chat, callbackQuery.from, botSettings.language);
+    const lang = userRow.lang || botSettings.language || 'fa';
+
+    if (userRow.isBanned) {
+      await client.answerCallbackQuery({
+        callback_query_id: callbackQuery.id,
+        text: i18n.t('uploader:banned', {}, lang),
+        show_alert: true,
+      });
+      return;
+    }
+
+    if (data === 'batch:start') {
+      const canUpload = await this._canUpload(bot, callbackQuery.from.id);
+      if (canUpload) {
+        await this._startBatchSession({
+          bot,
+          client,
+          chatId: chat.id,
+          userId: callbackQuery.from.id,
+          lang,
+        });
+      }
+      await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
+      return;
+    }
+
+    if (data.startsWith('batch:finish:')) {
+      const batchId = Number(data.split(':')[2]);
+      await this._finishBatchSession({ bot, client, chatId: chat.id, batchId, lang });
+      await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
+      return;
+    }
+
+    if (data.startsWith('batch:cancel:')) {
+      const batchId = Number(data.split(':')[2]);
+      await db
+        .update(botChats)
+        .set({ pendingPayload: null, updatedAt: new Date() })
+        .where(and(eq(botChats.botId, bot.botId), eq(botChats.chatId, chat.id)))
+        .run();
+      await db.delete(botBatches).where(and(eq(botBatches.id, batchId), eq(botBatches.botId, bot.botId))).run();
+      await client.sendMessage({
+        chat_id: chat.id,
+        ...richMessage().text(i18n.t('core:nav.cancel', {}, lang)).build(),
+      });
+      await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
+      return;
+    }
+
+    if (data === 'myfiles') {
+      const canUpload = await this._canUpload(bot, callbackQuery.from.id);
+      if (canUpload) {
+        await this._sendRecentUploaderFiles({
+          bot,
+          client,
+          chatId: chat.id,
+          userId: callbackQuery.from.id,
+          lang,
+        });
+      }
+      await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
+      return;
+    }
+
+    if (data === 'lang:toggle') {
+      const nextLang = lang === 'fa' ? 'en' : 'fa';
+      await db
+        .update(botChats)
+        .set({ languageCode: nextLang, updatedAt: new Date() })
+        .where(and(eq(botChats.botId, bot.botId), eq(botChats.chatId, chat.id)))
+        .run();
+
+      // If the bot owner switches language inside their child bot, update that bot's default language independently
+      if (Number(callbackQuery.from.id) === Number(bot.ownerUserId)) {
+        const nextSettings = {
+          ...(bot.settings && typeof bot.settings === 'object' ? bot.settings : {}),
+          language: nextLang,
+        };
+        await db
+          .update(managedBots)
+          .set({ settings: nextSettings, updatedAt: new Date() })
+          .where(eq(managedBots.botId, bot.botId))
+          .run();
+      }
+
+      const canUpload = await this._canUpload(bot, callbackQuery.from.id);
+      const key = canUpload ? 'admin_help' : 'welcome';
+      const replyText = formatUploaderMessage(
+        key,
+        { user_name: userRow.name, bot_username: bot.username },
+        { ...botSettings, language: nextLang },
+        nextLang,
+      );
+      const kb = inlineKeyboard()
+        .button(i18n.t('core:lang.switch_btn', {}, nextLang), 'lang:toggle')
+        .row();
+
+      if (callbackQuery.message?.message_id) {
+        try {
+          await client.editMessageText({
+            chat_id: chat.id,
+            message_id: callbackQuery.message.message_id,
+            ...richMessage().raw(replyText).build(),
+            reply_markup: kb.buildMarkup(),
+          });
+        } catch {}
+      }
+
+      await client.answerCallbackQuery({
+        callback_query_id: callbackQuery.id,
+        text: i18n.t('core:lang.switched', {}, nextLang),
+      });
+      return;
+    }
+
+    if (data.startsWith('verify:')) {
+      const secret = data.slice(7);
+      const passed = await this._deliverWithForceJoin({
+        bot,
+        botSettings,
+        platformSettings,
+        client,
+        chatId: chat.id,
+        userId: callbackQuery.from.id,
+        userName: userRow.name,
+        secret,
+        lang,
+        isConfirmClick: true,
+        promptMessageId: callbackQuery.message?.message_id || null,
+      });
+
+      await client.answerCallbackQuery({
+        callback_query_id: callbackQuery.id,
+        text: passed ? '✅' : i18n.t('uploader:still_not_joined', {}, lang),
+        show_alert: !passed,
+      });
+    }
+  }
+
+  async _deliverWithForceJoin({
+    bot,
+    botSettings,
+    platformSettings,
+    client,
+    chatId,
+    userId,
+    userName,
+    secret,
+    lang,
+    isConfirmClick,
+    promptMessageId = null,
+  }) {
+    const check = await forceJoinService.checkAll({
+      bot,
+      botSettings,
+      platformSettings,
+      client,
+      userId,
+      role: 'uploader',
+      isConfirmClick,
+    });
+
+    if (!check.passed) {
+      await db
+        .update(botChats)
+        .set({ pendingPayload: secret, updatedAt: new Date() })
+        .where(and(eq(botChats.botId, bot.botId), eq(botChats.chatId, chatId)))
+        .run();
+
+      const prompt = forceJoinService.buildPromptPayload({
+        type: check.type,
+        channels: check.channels,
+        secret,
+        userName,
+        bot,
+        botSettings,
+        platformSettings,
+        lang,
+      });
+
+      if (promptMessageId) {
+        try {
+          await client.editMessageText({ chat_id: chatId, message_id: promptMessageId, ...prompt });
+          return false;
+        } catch {}
+      }
+
+      await client.sendMessage({ chat_id: chatId, ...prompt });
+      return false;
+    }
+
+    if (promptMessageId) {
+      try {
+        await client.deleteMessage({ chat_id: chatId, message_id: promptMessageId });
+      } catch {}
+    }
+
+    // Batch link (`b-<secret>`) vs Single file (`f-<secret>`)
+    if (secret.startsWith('b-')) {
+      await db
+        .update(botChats)
+        .set({ pendingPayload: null, updatedAt: new Date() })
+        .where(and(eq(botChats.botId, bot.botId), eq(botChats.chatId, chatId)))
+        .run();
+      await fileDeliveryService.deliverBatch({ bot, botSettings, client, chatId, secret, lang });
+      return true;
+    }
+
+    // Check if the file is password-protected before delivering
+    const file = await db
+      .select()
+      .from(botFiles)
+      .where(and(eq(botFiles.botId, bot.botId), eq(botFiles.secret, secret)))
+      .get();
+
+    if (file && file.isActive && file.password) {
+      await db
+        .update(botChats)
+        .set({ pendingPayload: `pwd:${secret}`, updatedAt: new Date() })
+        .where(and(eq(botChats.botId, bot.botId), eq(botChats.chatId, chatId)))
+        .run();
+
+      await client.sendMessage({
+        chat_id: chatId,
+        ...richMessage().quote(i18n.t('uploader:password_prompt', {}, lang)).build(),
+      });
+      return true;
+    }
+
+    // Clear pending payload & deliver
+    await db
+      .update(botChats)
+      .set({ pendingPayload: null, updatedAt: new Date() })
+      .where(and(eq(botChats.botId, bot.botId), eq(botChats.chatId, chatId)))
+      .run();
+
+    await fileDeliveryService.deliver({ bot, botSettings, client, chatId, secret, lang });
+    return true;
+  }
+
+  async _startBatchSession({ bot, client, chatId, userId, lang }) {
+    const secret = generateBatchSecret(12);
+    const inserted = await db
+      .insert(botBatches)
+      .values({
+        botId: bot.botId,
+        ownerUserId: bot.ownerUserId,
+        uploaderUserId: Number(userId),
+        secret,
+        fileIds: [],
+        isActive: false,
+      })
+      .returning({ id: botBatches.id });
+
+    const batchId = inserted?.[0]?.id;
+    if (!batchId) return;
+
+    await db
+      .update(botChats)
+      .set({ pendingPayload: `batch:${batchId}`, updatedAt: new Date() })
+      .where(and(eq(botChats.botId, bot.botId), eq(botChats.chatId, chatId)))
+      .run();
+
+    const kb = inlineKeyboard()
+      .button(i18n.t('core:nav.cancel', {}, lang), `batch:cancel:${batchId}`, { style: 'danger' })
+      .row();
+
+    await client.sendMessage({
+      chat_id: chatId,
+      ...richMessage()
+        .header('📦', i18n.t('uploader:batch_started_title', {}, lang))
+        .quote(i18n.t('uploader:batch_started_desc', {}, lang))
+        .build(),
+      reply_markup: kb.buildMarkup(),
+    });
+  }
+
+  async _finishBatchSession({ bot, client, chatId, batchId, lang }) {
+    await db
+      .update(botChats)
+      .set({ pendingPayload: null, updatedAt: new Date() })
+      .where(and(eq(botChats.botId, bot.botId), eq(botChats.chatId, chatId)))
+      .run();
+
+    const batch = await db
+      .select()
+      .from(botBatches)
+      .where(and(eq(botBatches.id, Number(batchId)), eq(botBatches.botId, bot.botId)))
+      .get();
+
+    const count = Array.isArray(batch?.fileIds) ? batch.fileIds.length : 0;
+    if (!batch || count === 0) {
+      await client.sendMessage({
+        chat_id: chatId,
+        ...richMessage().quote(i18n.t('uploader:batch_empty', {}, lang)).build(),
+      });
+      return;
+    }
+
+    await db.update(botBatches).set({ isActive: true }).where(eq(botBatches.id, batch.id)).run();
+    const publicUsername = await resolvePublicBotUsername(bot);
+    const link = `https://t.me/${publicUsername}?start=${batch.secret}`;
+
+    const kb = inlineKeyboard()
+      .copy(i18n.t('uploader:btn_copy_link', {}, lang), link, { style: 'primary' })
+      .row();
+
+    await client.sendMessage({
+      chat_id: chatId,
+      ...richMessage()
+        .header('📦', i18n.t('uploader:batch_ready_title', {}, lang))
+        .quote(i18n.t('uploader:batch_ready_desc', { count, link }, lang), { raw: true })
+        .build(),
+      reply_markup: kb.buildMarkup(),
+    });
+  }
+
+  async _sendRecentUploaderFiles({ bot, client, chatId, userId, lang }) {
+    const files = await db
+      .select()
+      .from(botFiles)
+      .where(and(eq(botFiles.botId, bot.botId), eq(botFiles.uploaderUserId, Number(userId))))
+      .orderBy(desc(botFiles.id))
+      .limit(5)
+      .all();
+
+    if (files.length === 0) {
+      await client.sendMessage({
+        chat_id: chatId,
+        ...richMessage().quote(i18n.t('uploader:my_files_empty', {}, lang)).build(),
+      });
+      return;
+    }
+
+    const publicUsername = await resolvePublicBotUsername(bot);
+    const kb = inlineKeyboard();
+    const rows = [];
+    for (const f of files) {
+      const link = `https://t.me/${publicUsername}?start=${f.secret}`;
+      rows.push({
+        icon: '📄',
+        label: (f.fileName || f.secret).slice(0, 28),
+        value: `${f.downloadCount || 0} ⬇`,
+      });
+      kb.copy(`📋 ${(f.fileName || f.secret).slice(0, 24)}`, link, { style: 'primary' }).row();
+    }
+
+    await client.sendMessage({
+      chat_id: chatId,
+      ...richMessage()
+        .header('📁', i18n.t('uploader:my_files_title', {}, lang))
+        .card(rows)
+        .build(),
+      reply_markup: kb.buildMarkup(),
+    });
+  }
+
+  async _handleMyChatMember(bot, payload) {
+    const chat = payload?.chat;
+    if (!chat?.id) return;
+    const status = payload?.new_chat_member?.status;
+    let botStatus = 'active';
+    if (status === 'kicked') botStatus = 'blocked';
+    else if (status === 'left') botStatus = 'left';
+
+    const existing = await db
+      .select()
+      .from(botChats)
+      .where(and(eq(botChats.botId, bot.botId), eq(botChats.chatId, Number(chat.id))))
+      .get();
+
+    if (existing) {
+      await db
+        .update(botChats)
+        .set({ status: botStatus, updatedAt: new Date() })
+        .where(eq(botChats.id, existing.id))
+        .run();
+    } else {
+      try {
+        await db
+          .insert(botChats)
+          .values({
+            botId: bot.botId,
+            chatId: Number(chat.id),
+            type: chat.type || 'private',
+            name: chat.title || chat.first_name || String(chat.id),
+            username: chat.username || null,
+            status: botStatus,
+            updatedAt: new Date(),
+          })
+          .run();
+      } catch {}
+    }
+  }
+
+  async _handleChatMember(bot, botSettings, platformSettings, client, payload) {
+    const chatId = Number(payload?.chat?.id);
+    const user = payload?.new_chat_member?.user;
+    const status = payload?.new_chat_member?.status;
+    if (!chatId || !user?.id || !status) return;
+
+    const ch = await db
+      .select()
+      .from(botForceJoinChannels)
+      .where(and(eq(botForceJoinChannels.botId, bot.botId), eq(botForceJoinChannels.chatId, chatId)))
+      .get();
+    if (!ch) return;
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const existingMember = await db
+      .select()
+      .from(botForceJoinMembers)
+      .where(and(eq(botForceJoinMembers.channelId, ch.id), eq(botForceJoinMembers.userId, Number(user.id))))
+      .get();
+
+    if (existingMember) {
+      await db
+        .update(botForceJoinMembers)
+        .set({ status, checkedAt: nowSec })
+        .where(eq(botForceJoinMembers.id, existingMember.id))
+        .run();
+    } else {
+      try {
+        await db
+          .insert(botForceJoinMembers)
+          .values({
+            channelId: ch.id,
+            botId: bot.botId,
+            userId: Number(user.id),
+            status,
+            counted: false,
+            checkedAt: nowSec,
+          })
+          .run();
+      } catch {}
+    }
+
+    // Auto-deliver pending file if user just joined!
+    if (status === 'member' || status === 'administrator' || status === 'creator') {
+      const userRow = await db
+        .select()
+        .from(botChats)
+        .where(and(eq(botChats.botId, bot.botId), eq(botChats.chatId, Number(user.id))))
+        .get();
+      if (userRow?.pendingPayload && !userRow.isBanned) {
+        await this._deliverWithForceJoin({
+          bot,
+          botSettings,
+          platformSettings,
+          client,
+          chatId: Number(user.id),
+          userId: Number(user.id),
+          userName: userRow.name || user.first_name || 'User',
+          secret: userRow.pendingPayload,
+          lang: userRow.languageCode || botSettings.language || 'fa',
+          isConfirmClick: false,
+        });
+      }
+    }
+  }
+}
+
+export const managedUpdateRouter = new ManagedUpdateRouter();

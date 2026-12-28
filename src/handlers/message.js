@@ -1,0 +1,190 @@
+import { db, api } from 'sdk';
+import { eq, and, sql } from 'sdk/db';
+import { chats, managedBots, starPayments } from '../../tgcloud/schema.js';
+import { chatTracker } from '../core/chat/ChatTracker.js';
+import { navigationManager } from '../core/activity/NavigationManager.js';
+import { adminManager } from '../core/auth/AdminManager.js';
+import { platformSettingsService } from '../core/settings/PlatformSettings.js';
+import { rateLimiter } from '../core/limits/RateLimiter.js';
+import { i18n } from '../core/i18n/I18n.js';
+import { richMessage, inlineKeyboard, removeKeyboard } from '../core/ui/RichMessage.js';
+import { registerAllActivities } from '../activities/registerActivities.js';
+import { provisionManagedBot, getManagerBotUsername } from '../services/ManagedBotService.js';
+
+registerAllActivities();
+
+export default async function handleMessage(message, ctx) {
+  if (!message || message.chat?.type !== 'private') return;
+
+  const tracked = await chatTracker.trackUpdate({ message });
+  const { chatId, userId, lang, isBanned } = tracked;
+
+  if (isBanned) {
+    await api.sendMessage({
+      chat_id: chatId,
+      ...richMessage().quote(i18n.t('core:errors.banned', {}, lang)).build(),
+    });
+    return;
+  }
+
+  const isAdmin = await adminManager.isAdmin(userId);
+  const settings = await platformSettingsService.getAll();
+  if (settings.maintenanceMode && !isAdmin) {
+    const maintText = lang === 'fa' ? settings.maintenanceMessageFa : settings.maintenanceMessageEn;
+    await api.sendMessage({
+      chat_id: chatId,
+      ...richMessage().quote(maintText || i18n.t('core:errors.maintenance', {}, lang)).build(),
+    });
+    return;
+  }
+
+  if (!isAdmin && !message.successful_payment && !message.managed_bot_created) {
+    const rl = await rateLimiter.check('mgr', userId, settings.rateLimitPerMinute);
+    if (!rl.allowed) {
+      await api.sendMessage({
+        chat_id: chatId,
+        ...richMessage().quote(i18n.t('core:errors.rate_limited', {}, lang)).build(),
+      });
+      return;
+    }
+  }
+
+  const navCtx = {
+    chatId,
+    userId,
+    lang,
+    isAdmin,
+    navigation: navigationManager,
+    update: ctx?.update,
+  };
+
+  // Out-of-activity global service message: Telegram Stars Successful Payment
+  if (message.successful_payment?.currency === 'XTR') {
+    const sp = message.successful_payment;
+    const chargeId = String(sp.telegram_payment_charge_id || `xtr_${Date.now()}`);
+    const payload = String(sp.invoice_payload || '');
+
+    if (payload.startsWith('extra_bot_slot:')) {
+      const existingPayment = await db
+        .select()
+        .from(starPayments)
+        .where(eq(starPayments.chargeId, chargeId))
+        .get();
+
+      if (!existingPayment) {
+        await db
+          .insert(starPayments)
+          .values({
+            userId,
+            chargeId,
+            amount: Number(sp.total_amount || 0),
+            slotsGranted: 1,
+            payload,
+          })
+          .run();
+
+        await db
+          .update(chats)
+          .set({
+            extraBotSlots: sql`${chats.extraBotSlots} + 1`,
+            updatedAt: new Date(),
+          })
+          .where(eq(chats.chatId, chatId))
+          .run();
+      }
+
+      const msg = richMessage()
+        .header('⭐️', i18n.t('manager:create.stars_paid_title', {}, lang))
+        .quote(i18n.t('manager:create.stars_paid_desc', { amount: sp.total_amount }, lang))
+        .build();
+      const kb = inlineKeyboard()
+        .button(i18n.t('manager:home.btn_create', {}, lang), 'home:create', { style: 'primary' })
+        .row();
+      await api.sendMessage({ chat_id: chatId, ...msg, reply_markup: kb.buildMarkup() });
+      return;
+    }
+  }
+
+  // Out-of-activity global service message: Managed Bot Created!
+  if (message.managed_bot_created?.bot) {
+    const botUser = message.managed_bot_created.bot;
+    const res = await provisionManagedBot({ ownerUserId: userId, botUser, lang });
+    if (!res.ok && res.reason === 'LIMIT_REACHED') {
+      await api.sendMessage({
+        chat_id: chatId,
+        ...richMessage().quote(i18n.t('manager:create.limit_reached', { max: res.max }, lang)).build(),
+        reply_markup: removeKeyboard(),
+      });
+      return;
+    }
+
+    const msg = richMessage()
+      .header('🎉', i18n.t('manager:create.created_title', {}, lang))
+      .quote(i18n.t('manager:create.created_desc', { username: res.bot.username }, lang), { raw: true })
+      .build();
+
+    const kb = inlineKeyboard()
+      .button(i18n.t('manager:create.btn_add_vault_now', {}, lang), `botlist:vaults:${res.bot.botId}`, { style: 'primary' })
+      .row()
+      .button(i18n.t('manager:create.btn_open_bot', {}, lang), `botlist:open:${res.bot.botId}`)
+      .row()
+      .url(i18n.t('manager:create.btn_go_telegram', {}, lang), `https://t.me/${res.bot.username}`, { style: 'success' })
+      .row();
+
+    await api.sendMessage({
+      chat_id: chatId,
+      ...richMessage().text('✅').build(),
+      reply_markup: removeKeyboard(),
+    });
+    await api.sendMessage({
+      chat_id: chatId,
+      ...msg,
+      reply_markup: kb.buildMarkup(),
+    });
+    return;
+  }
+
+  const text = (message.text || '').trim();
+
+  // Out-of-activity global commands
+  if (text.startsWith('/start')) {
+    // Ensure Manager Bot's @username is cached for child bots' deep links
+    await getManagerBotUsername();
+
+    const startArg = text.split(/\s+/)[1] || '';
+    if (startArg.startsWith('vaults_')) {
+      const targetBotId = Number(startArg.slice(7));
+      if (Number.isFinite(targetBotId) && targetBotId > 0) {
+        const ownedBot = await db
+          .select()
+          .from(managedBots)
+          .where(and(eq(managedBots.botId, targetBotId), eq(managedBots.ownerUserId, userId)))
+          .get();
+        if (ownedBot) {
+          await navigationManager.navigate(chatId, 'bot_vaults', { botId: targetBotId }, navCtx, {
+            forceNewMessage: true,
+          });
+          return;
+        }
+      }
+    }
+
+    await navigationManager.goHome(chatId, navCtx, { forceNewMessage: true });
+    return;
+  }
+
+  if (text === '/admin' || text.startsWith('/admin ')) {
+    await navigationManager.navigate(chatId, 'admin_launch', {}, navCtx, { forceNewMessage: true });
+    return;
+  }
+
+  // Dispatch to active Activity
+  const { activity } = await navigationManager.getActiveActivity(chatId);
+  if (activity) {
+    const handled = await activity.onMessage(message, navCtx);
+    if (handled) return;
+  }
+
+  // Default fallback: show home menu
+  await navigationManager.goHome(chatId, navCtx, { forceNewMessage: true });
+}

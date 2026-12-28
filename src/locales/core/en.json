@@ -1,0 +1,36 @@
+{
+  "nav": {
+    "back": "⬅️ Back",
+    "home": "🏠 Main Menu",
+    "cancel": "✖️ Cancel",
+    "refresh": "🔄 Refresh",
+    "prev": "◀️ Prev",
+    "next": "Next ▶️"
+  },
+  "status": {
+    "active": "🟢 Active",
+    "paused": "⏸ Paused",
+    "suspended": "🚫 Suspended by Admin",
+    "revoked": "🔴 Token Revoked",
+    "blocked": "⛔ Blocked",
+    "banned": "🚫 Banned",
+    "healthy": "🟢 Healthy",
+    "degraded": "🟡 Degraded",
+    "unavailable": "🔴 Unavailable",
+    "enabled": "✅ Enabled",
+    "disabled": "⚪️ Disabled"
+  },
+  "errors": {
+    "banned": "⛔ Your access to this bot has been restricted.",
+    "maintenance": "🛠 The platform is currently under maintenance. Please try again shortly.",
+    "unknown_action": "⚠️ This action is no longer valid. Please refresh the menu.",
+    "invalid_input": "⚠️ Invalid input. Please check and try again.",
+    "unauthorized": "🔒 You do not have permission to access this section.",
+    "rate_limited": "⏳ Too many requests per minute. Please wait a few seconds and try again.",
+    "generic": "❌ Something went wrong while processing your request. Please try again."
+  },
+  "lang": {
+    "switch_btn": "🌐 فارسی",
+    "switched": "✅ Bot language switched to English."
+  }
+}
