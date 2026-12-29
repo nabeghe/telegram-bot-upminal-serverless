@@ -1,0 +1,226 @@
+import React from 'react';
+import { AlertTriangle } from 'lucide-react';
+import { Panel, ToggleSwitch, INPUT_CLS, BTN_PRIMARY, BTN_DANGER } from '../components/ui.jsx';
+
+export function SettingsView({
+  t,
+  admin,
+  settings,
+  setSettings,
+  onSaveSettings,
+  resetStep,
+  setResetStep,
+  resetForm,
+  setResetForm,
+  onFactoryReset,
+}) {
+  const numericFields = [
+    ['freeBotsPerUser', t.settings.freeBots],
+    ['extraBotStarPrice', t.settings.starPrice],
+    ['maxTotalBotsPerUser', t.settings.maxTotalBots],
+    ['maxVaultsPerBot', t.settings.maxVaults],
+    ['maxBatchFiles', t.settings.maxBatchFiles],
+    ['defaultAutoDeleteSeconds', t.settings.autoDelete],
+    ['globalForceJoinCacheTtl', t.settings.globalCacheTtl],
+    ['rateLimitPerMinute', t.settings.rateLimit],
+    ['pollIntervalSeconds', t.settings.pollInterval],
+    ['idlePollIntervalSeconds', t.settings.idleInterval],
+  ];
+
+  return (
+    <div className="space-y-6">
+      <form onSubmit={onSaveSettings} className="space-y-5">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          {/* Left/Primary Column: Toggles + Custom Prompts */}
+          <div className="lg:col-span-5 space-y-5">
+            <Panel title={t.settings.switchesTitle}>
+              <div className="divide-y divide-white/[0.06]">
+                <ToggleSwitch
+                  label={t.settings.maintenance}
+                  checked={Boolean(settings.maintenanceMode)}
+                  onChange={(v) => setSettings({ ...settings, maintenanceMode: v })}
+                />
+                <ToggleSwitch
+                  label={t.settings.allowNewBots}
+                  checked={Boolean(settings.allowNewBots)}
+                  onChange={(v) => setSettings({ ...settings, allowNewBots: v })}
+                />
+                <ToggleSwitch
+                  label={t.settings.sponsorEnabled}
+                  checked={Boolean(settings.sponsorForceJoinEnabled)}
+                  onChange={(v) => setSettings({ ...settings, sponsorForceJoinEnabled: v })}
+                />
+              </div>
+            </Panel>
+
+            <Panel title={t.settings.promptsTitle}>
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1.5">
+                    {t.settings.sponsorMsgFa}
+                  </label>
+                  <textarea
+                    rows="2"
+                    className={INPUT_CLS}
+                    value={settings.sponsorMessageFa || ''}
+                    onChange={(e) => setSettings({ ...settings, sponsorMessageFa: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1.5">
+                    {t.settings.sponsorMsgEn}
+                  </label>
+                  <textarea
+                    rows="2"
+                    className={INPUT_CLS}
+                    value={settings.sponsorMessageEn || ''}
+                    onChange={(e) => setSettings({ ...settings, sponsorMessageEn: e.target.value })}
+                  />
+                </div>
+              </div>
+            </Panel>
+          </div>
+
+          {/* Right/Secondary Column: Numeric Limits & Stars */}
+          <div className="lg:col-span-7">
+            <Panel title={t.settings.limitsTitle}>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                {numericFields.map(([key, label]) => (
+                  <div key={key}>
+                    <label className="block text-xs text-zinc-400 mb-1.5">{label}</label>
+                    <input
+                      type="number"
+                      min="0"
+                      className={`${INPUT_CLS} font-mono tabular-nums`}
+                      value={settings[key] ?? 0}
+                      onChange={(e) => setSettings({ ...settings, [key]: Number(e.target.value) })}
+                    />
+                  </div>
+                ))}
+              </div>
+              <div className="pt-4 mt-4 border-t border-white/[0.07] flex justify-end">
+                <button type="submit" className={`w-full sm:w-auto sm:min-w-[180px] ${BTN_PRIMARY}`}>
+                  {t.settings.save}
+                </button>
+              </div>
+            </Panel>
+          </div>
+        </div>
+      </form>
+
+      {/* Root-SuperAdmin-Only 3-Step Factory Reset Danger Zone */}
+      {admin?.isSuperAdmin && (
+        <section className="rounded-xl bg-red-950/20 border border-red-500/25 p-4 sm:p-5 space-y-3.5">
+          <div className="flex items-center gap-2 text-red-400 font-semibold text-sm">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{t.settings.dangerZone}</span>
+          </div>
+          <p className="text-xs text-red-200/75 leading-relaxed max-w-3xl">
+            {t.settings.dangerDesc}
+          </p>
+
+          {resetStep === 0 && (
+            <button
+              type="button"
+              onClick={() => setResetStep(1)}
+              className={`w-full sm:w-auto ${BTN_DANGER}`}
+            >
+              {t.settings.startReset}
+            </button>
+          )}
+
+          {resetStep === 1 && (
+            <div className="space-y-3 rounded-lg bg-[#09090b]/85 p-3.5 border border-red-500/30 max-w-xl">
+              <div className="text-xs text-red-300 font-medium leading-relaxed">
+                {t.settings.step1Warn}
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setResetStep(2)}
+                  className="flex-1 min-h-[40px] rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-semibold cursor-pointer"
+                >
+                  {t.settings.continueBtn}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setResetStep(0)}
+                  className="min-h-[40px] px-4 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-zinc-300 text-xs cursor-pointer"
+                >
+                  {t.settings.cancelBtn}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {resetStep === 2 && (
+            <div className="space-y-2.5 rounded-lg bg-[#09090b]/85 p-3.5 border border-red-500/30 max-w-xl">
+              <input
+                className={`${INPUT_CLS} font-mono border-red-500/30`}
+                placeholder={t.settings.phrasePh}
+                value={resetForm.confirmPhrase}
+                onChange={(e) => setResetForm({ ...resetForm, confirmPhrase: e.target.value })}
+              />
+              <input
+                type="password"
+                className={`${INPUT_CLS} font-mono border-red-500/30`}
+                placeholder={t.settings.passPh}
+                value={resetForm.password}
+                onChange={(e) => setResetForm({ ...resetForm, password: e.target.value })}
+              />
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={
+                    resetForm.confirmPhrase.trim().toUpperCase() !== 'RESET' || !resetForm.password
+                  }
+                  onClick={() => setResetStep(3)}
+                  className="flex-1 min-h-[40px] rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-35 text-white text-xs font-semibold cursor-pointer disabled:cursor-not-allowed"
+                >
+                  {t.settings.step2Btn}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResetStep(0);
+                    setResetForm({ confirmPhrase: '', password: '' });
+                  }}
+                  className="min-h-[40px] px-4 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-zinc-300 text-xs cursor-pointer"
+                >
+                  {t.settings.cancelBtn}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {resetStep === 3 && (
+            <div className="space-y-3 rounded-lg bg-red-950/60 p-3.5 border border-red-500 max-w-xl">
+              <div className="text-xs text-red-200 font-semibold leading-relaxed">
+                {t.settings.step3Warn}
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={onFactoryReset}
+                  className="flex-1 min-h-[42px] rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-bold cursor-pointer"
+                >
+                  {t.settings.executeReset}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResetStep(0);
+                    setResetForm({ confirmPhrase: '', password: '' });
+                  }}
+                  className="min-h-[42px] px-4 rounded-lg bg-white/[0.08] hover:bg-white/[0.12] text-zinc-200 text-xs cursor-pointer"
+                >
+                  {t.settings.cancelBtn}
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}

@@ -6,8 +6,11 @@ description: Covers the redesigned React 19 + Tailwind CSS v4 Admin Mini App (Ho
 # Admin Mini App
 
 ## Entry, Navigation & Auth
-- Manager Bot `/admin` command opens `AdminLaunchActivity` with a `web_app` button pointing to `MINIAPP_URL`.
-- Frontend (`src/webapp/src/App.jsx`) uses a **Home Hub** (4 KPI cards + 2-column section cards), a native accessible **`<dialog>` Modal Navigation Drawer** (Escape/backdrop dismiss, `aria-expanded`, `aria-current`), and Telegram's native `BackButton`.
+- Manager Bot `/admin` command (and the Home ReplyKeyboard admin button) opens `AdminLaunchActivity` with an **InlineKeyboard** `web_app` button pointing to `MINIAPP_URL` (preserving signed `initData` required by `Telegram.WebApp.Serverless.call`).
+- Frontend (`src/webapp/src/`) uses a modular Graphite/Zinc desktop console architecture:
+  - **Fullscreen Support (`useTelegramViewport.js`)**: Telegram WebApp 8.0+ `requestFullscreen` / `exitFullscreen` with `fullscreenChanged` / `fullscreenFailed` syncing, safe-area inset padding (`--tg-safe-area-inset-*` + `--tg-content-safe-area-inset-*`), desktop auto-fullscreen with persisted preference, and Browser Fullscreen API fallback.
+  - **Responsive Shell (`LayoutShell.jsx`)**: Persistent collapsible right-side sidebar (RTL; left in LTR) on `lg:` viewports (`256px` / `68px` icon rail), fluid workspace up to `1440px`, sticky top bar with Fullscreen toggle, and native accessible `<dialog>` Modal Drawer + Telegram `BackButton` on mobile.
+  - **Modular Views (`src/webapp/src/views/`)**: Desktop data tables (`<table>`) for Bots, Users, and Scheduled Deletions, plus 2-column desktop layouts for Broadcast, Sponsor, Admins, and Settings.
 - Language automatically syncs with the user's saved `chats.language_code` via `bootstrap` and persists changes via `setLanguage`.
 - `src/endpoints/admin.js` verifies `ctx.initData.user` against `AdminManager` (root `SUPERADMIN_ID` + `platform_admins` RBAC).
 
