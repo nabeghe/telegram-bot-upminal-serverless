@@ -1,5 +1,5 @@
 import { db, api, kv, tasks, EndpointError } from 'sdk';
-import { eq, and, desc, asc, sql } from 'sdk/db';
+import { eq, and, desc, asc, inArray, sql } from 'sdk/db';
 import {
   chats,
   userSessions,
@@ -21,6 +21,7 @@ import {
   scheduledDeletions,
   starPayments,
   broadcastJobs,
+  botCleanups,
 } from '../../tgcloud/schema.js';
 import { adminManager, ALL_ADMIN_PERMISSIONS } from '../core/auth/AdminManager.js';
 import { platformSettingsService } from '../core/settings/PlatformSettings.js';
@@ -157,9 +158,9 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
       const checkMode = ['real_check', 'soft_once', 'soft_cooldown'].includes(payload.checkMode)
         ? payload.checkMode
         : 'real_check';
-      const applyOn = ['both', 'uploader', 'relay'].includes(payload.applyOn)
+      const applyOn = ['all', 'manager', 'both', 'uploader', 'relay'].includes(payload.applyOn)
         ? payload.applyOn
-        : 'both';
+        : 'all';
       const targetScope = payload.targetScope === 'selected' ? 'selected' : 'all';
       const targetBotIds = Array.isArray(payload.targetBotIds)
         ? payload.targetBotIds.map(Number).filter((n) => Number.isFinite(n) && n > 0)
@@ -225,6 +226,7 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
         pollerHb,
         watchdogHb,
         deletionsHb,
+        healthCheckHb,
         pendingCount,
         doneCount,
         failedCount,
@@ -232,10 +234,13 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
         globalCacheCount,
         botCacheCount,
         starsRow,
+        pendingBotCleanups,
+        runningBotCleanups,
       ] = await Promise.all([
         kv.get('poller:heartbeat'),
         kv.get('watchdog:heartbeat'),
         kv.get('deletions:heartbeat'),
+        kv.get('healthcheck:last_run'),
         db.$count(scheduledDeletions, eq(scheduledDeletions.status, 'pending')),
         db.$count(scheduledDeletions, eq(scheduledDeletions.status, 'done')),
         db.$count(scheduledDeletions, eq(scheduledDeletions.status, 'failed')),
@@ -243,6 +248,8 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
         db.$count(globalForceJoinMembers),
         db.$count(botForceJoinMembers),
         db.get(sql`SELECT COUNT(*) AS txCount, COALESCE(SUM(amount), 0) AS totalStars FROM star_payments`),
+        db.$count(botCleanups, eq(botCleanups.status, 'pending')),
+        db.$count(botCleanups, eq(botCleanups.status, 'running')),
       ]);
 
       return {
@@ -250,6 +257,8 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
         pollerHeartbeat: pollerHb || null,
         watchdogHeartbeat: watchdogHb || null,
         deletionsHeartbeat: deletionsHb || null,
+        healthCheck: healthCheckHb || null,
+        botCleanups: { active: pendingBotCleanups + runningBotCleanups },
         queue: { pending: pendingCount, done: doneCount, failed: failedCount },
         recentDeletions,
         caches: { globalForceJoin: globalCacheCount, botForceJoin: botCacheCount },
@@ -283,6 +292,13 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
       await kv.delete('poller:lease');
       await kv.delete('poller:next_tick');
       await tasks.enqueue('pollManagedBots', { trigger: 'admin' });
+      return { ok: true };
+    }
+
+    case 'runBotHealthCheckNow': {
+      await requirePerm(callerId, 'settings.manage');
+      await kv.delete('healthcheck:lock');
+      await tasks.enqueue('checkBotsHealth', { force: true, trigger: 'admin' });
       return { ok: true };
     }
 
@@ -411,8 +427,8 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
       await requirePerm(callerId, 'bots.manage');
       const botId = Number(payload.botId);
       if (!botId) throw new EndpointError('botId required', { code: 'INVALID_INPUT' });
-      await deleteManagedBotCascade(botId);
-      return { deleted: botId };
+      const result = await deleteManagedBotCascade(botId, { reason: 'admin', background: true });
+      return { deleted: botId, ...result };
     }
 
     case 'listUsers': {
@@ -722,8 +738,20 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
     case 'toggleUserBan': {
       await requirePerm(callerId, 'users.ban');
       const chatId = Number(payload.chatId);
+      if (!chatId) {
+        throw new EndpointError('Valid chatId required', { code: 'INVALID_INPUT' });
+      }
+      if (chatId === callerId) {
+        throw new EndpointError('Cannot ban yourself', { code: 'FORBIDDEN' });
+      }
       if (adminManager.isSuperAdmin(chatId)) {
         throw new EndpointError('Cannot ban a root superadmin', { code: 'FORBIDDEN' });
+      }
+      if (!adminManager.isSuperAdmin(callerId)) {
+        const targetAdmin = await adminManager.getAdmin(chatId);
+        if (targetAdmin) {
+          throw new EndpointError('Only root superadmins can ban platform admins', { code: 'FORBIDDEN' });
+        }
       }
       const userRow = await db.select().from(chats).where(eq(chats.chatId, chatId)).get();
       if (!userRow) throw new EndpointError('User not found', { code: 'NOT_FOUND' });
@@ -738,6 +766,42 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
         })
         .where(eq(chats.chatId, chatId))
         .run();
+
+      const OWNER_BANNED_REASON = 'Owner banned by admin';
+      if (nextBanned) {
+        await db
+          .update(managedBots)
+          .set({
+            status: 'suspended',
+            suspendReason: OWNER_BANNED_REASON,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(managedBots.ownerUserId, chatId),
+              inArray(managedBots.status, ['active', 'paused']),
+            ),
+          )
+          .run();
+      } else {
+        await db
+          .update(managedBots)
+          .set({
+            status: 'active',
+            suspendReason: null,
+            nextPollAt: Math.floor(Date.now() / 1000),
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(managedBots.ownerUserId, chatId),
+              eq(managedBots.status, 'suspended'),
+              eq(managedBots.suspendReason, OWNER_BANNED_REASON),
+            ),
+          )
+          .run();
+        await tasks.enqueue('pollManagedBots', { trigger: 'unban' }).catch(() => {});
+      }
 
       return { chatId, isBanned: nextBanned };
     }
@@ -841,6 +905,7 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
 
       const tablesToWipe = [
         scheduledDeletions,
+        botCleanups,
         broadcastJobs,
         globalForceJoinMembers,
         globalForceJoinLogs,

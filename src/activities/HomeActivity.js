@@ -3,12 +3,68 @@ import { eq } from 'sdk/db';
 import { userVaults } from '../../tgcloud/schema.js';
 import { Activity } from '../core/activity/Activity.js';
 import { i18n } from '../core/i18n/I18n.js';
-import { richMessage, replyKeyboard } from '../core/ui/RichMessage.js';
+import { richMessage, replyKeyboard, inlineKeyboard } from '../core/ui/RichMessage.js';
 import { adminManager } from '../core/auth/AdminManager.js';
 import { platformSettingsService } from '../core/settings/PlatformSettings.js';
 import { getUserBotQuota, getUserPortfolioStats } from '../services/ManagedBotService.js';
 
-export function buildHomeReplyKeyboard({ lang = 'fa', isAdmin = false, canCreate = true } = {}) {
+export function getSupportButtonLabel(settings, lang = 'fa') {
+  if (!settings?.supportEnabled) return null;
+  const handle = String(settings.supportHandle || '').trim();
+  const customMsg = String(
+    lang === 'fa' ? settings.supportMessageFa || '' : settings.supportMessageEn || '',
+  ).trim();
+  if (!handle && !customMsg) return null;
+  const customLabel = String(
+    lang === 'fa' ? settings.supportButtonTextFa || '' : settings.supportButtonTextEn || '',
+  ).trim();
+  return customLabel || i18n.t('manager:home.btn_support', {}, lang);
+}
+
+export function buildSupportReplyPayload(settings, lang = 'fa') {
+  const rawHandle = String(settings?.supportHandle || '').trim();
+  let displayHandle = rawHandle;
+  let contactUrl = null;
+
+  const tgUrlMatch = rawHandle.match(/^https?:\/\/(?:t\.me|telegram\.me)\/([A-Za-z][A-Za-z0-9_]{3,31})\/?$/i);
+  if (tgUrlMatch) {
+    contactUrl = rawHandle;
+    displayHandle = `@${tgUrlMatch[1]}`;
+  } else if (/^https?:\/\//i.test(rawHandle)) {
+    contactUrl = rawHandle;
+  } else if (/^@?[A-Za-z][A-Za-z0-9_]{3,31}$/.test(rawHandle)) {
+    const uname = rawHandle.replace(/^@/, '');
+    displayHandle = `@${uname}`;
+    contactUrl = `https://t.me/${uname}`;
+  }
+
+  const customMsg = String(
+    lang === 'fa' ? settings?.supportMessageFa || '' : settings?.supportMessageEn || '',
+  ).trim();
+
+  const msg = richMessage().header('💬', i18n.t('manager:support.title', {}, lang));
+  if (customMsg) {
+    msg.quote(customMsg);
+    if (displayHandle && !customMsg.includes(displayHandle) && !customMsg.includes(rawHandle)) {
+      msg.card([
+        { icon: '👤', label: i18n.t('manager:support.id_label', {}, lang), value: displayHandle },
+      ]);
+    }
+  } else if (displayHandle) {
+    msg.quote(i18n.t('manager:support.desc', { handle: displayHandle }, lang));
+  }
+
+  const payload = msg.build();
+  if (contactUrl) {
+    payload.reply_markup = inlineKeyboard()
+      .url(i18n.t('manager:support.btn_contact', {}, lang), contactUrl, { style: 'primary' })
+      .row()
+      .buildMarkup();
+  }
+  return payload;
+}
+
+export function buildHomeReplyKeyboard({ lang = 'fa', isAdmin = false, canCreate = true, settings = null } = {}) {
   const rk = replyKeyboard({ resize: true, oneTime: false, isPersistent: false });
 
   if (canCreate) {
@@ -33,6 +89,11 @@ export function buildHomeReplyKeyboard({ lang = 'fa', isAdmin = false, canCreate
     // Always use a text button here so `message.js` routes to `AdminLaunchActivity`,
     // which opens the Mini App via an InlineKeyboard `web_app` button (with signed `initData`).
     rk.text(i18n.t('manager:home.btn_admin', {}, lang), { style: 'success' }).row();
+  }
+
+  const supportLabel = getSupportButtonLabel(settings, lang);
+  if (supportLabel) {
+    rk.text(supportLabel).row();
   }
 
   return rk.buildMarkup();
@@ -64,7 +125,7 @@ export class HomeActivity extends Activity {
       ])
       .build();
 
-    const replyMarkup = buildHomeReplyKeyboard({ lang, isAdmin, canCreate });
+    const replyMarkup = buildHomeReplyKeyboard({ lang, isAdmin, canCreate, settings });
 
     return { ...msg, replyMarkup };
   }

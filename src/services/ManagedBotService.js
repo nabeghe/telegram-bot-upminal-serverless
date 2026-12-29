@@ -541,14 +541,82 @@ export async function transferFilesToBot(ownerUserId, targetBotId) {
 
 
 export async function deleteFileCascade(botId, fileId) {
+  const bId = Number(botId);
+  const fId = Number(fileId);
   await db
     .delete(botFileVaultMessages)
-    .where(and(eq(botFileVaultMessages.fileId, Number(fileId)), eq(botFileVaultMessages.botId, Number(botId))))
+    .where(and(eq(botFileVaultMessages.fileId, fId), eq(botFileVaultMessages.botId, bId)))
     .run();
   await db
     .delete(botFiles)
-    .where(and(eq(botFiles.id, Number(fileId)), eq(botFiles.botId, Number(botId))))
+    .where(and(eq(botFiles.id, fId), eq(botFiles.botId, bId)))
     .run();
+
+  // Keep any bot_batches referencing this file in sync (remove stale id or empty batch)
+  try {
+    const batches = await db
+      .select({ id: botBatches.id, fileIds: botBatches.fileIds })
+      .from(botBatches)
+      .where(eq(botBatches.botId, bId))
+      .all();
+    for (const batch of batches || []) {
+      if (!Array.isArray(batch.fileIds)) continue;
+      const nextIds = batch.fileIds.filter((id) => Number(id) !== fId);
+      if (nextIds.length === batch.fileIds.length) continue;
+      if (nextIds.length === 0) {
+        await db.delete(botBatches).where(eq(botBatches.id, batch.id)).run();
+      } else {
+        await db.update(botBatches).set({ fileIds: nextIds }).where(eq(botBatches.id, batch.id)).run();
+      }
+    }
+  } catch {
+    // Non-fatal cleanup
+  }
+}
+
+export async function deleteBatchCascade(botId, batchId) {
+  const bId = Number(botId);
+  const pId = Number(batchId);
+  const batch = await db
+    .select()
+    .from(botBatches)
+    .where(and(eq(botBatches.id, pId), eq(botBatches.botId, bId)))
+    .get();
+  if (!batch) return;
+
+  const candidateIds = Array.isArray(batch.fileIds)
+    ? batch.fileIds.map((x) => Number(x)).filter((x) => Number.isFinite(x) && x > 0)
+    : [];
+
+  await db.delete(botBatches).where(and(eq(botBatches.id, pId), eq(botBatches.botId, bId))).run();
+
+  if (candidateIds.length === 0) return;
+
+  // Preserve any file still referenced by another batch of the same bot
+  const otherBatches = await db
+    .select({ fileIds: botBatches.fileIds })
+    .from(botBatches)
+    .where(eq(botBatches.botId, bId))
+    .all();
+  const stillReferenced = new Set();
+  for (const ob of otherBatches || []) {
+    if (!Array.isArray(ob.fileIds)) continue;
+    for (const id of ob.fileIds) stillReferenced.add(Number(id));
+  }
+
+  const toDelete = candidateIds.filter((id) => !stillReferenced.has(id));
+  const CHUNK = 400;
+  for (let i = 0; i < toDelete.length; i += CHUNK) {
+    const slice = toDelete.slice(i, i + CHUNK);
+    await db
+      .delete(botFileVaultMessages)
+      .where(and(eq(botFileVaultMessages.botId, bId), inArray(botFileVaultMessages.fileId, slice)))
+      .run();
+    await db
+      .delete(botFiles)
+      .where(and(eq(botFiles.botId, bId), inArray(botFiles.id, slice)))
+      .run();
+  }
 }
 
 export async function deleteForceJoinChannelCascade(botId, channelId) {

@@ -35,8 +35,8 @@ describe('Admin Factory Reset Security', () => {
     );
 
     expect(res.ok).toBe(true);
-    expect(res.wipedTables).toBe(20);
-    expect(db.delete).toHaveBeenCalledTimes(20);
+    expect(res.wipedTables).toBe(21);
+    expect(db.delete).toHaveBeenCalledTimes(21);
     expect(kv.delete).toHaveBeenCalled();
   });
 });

@@ -53,6 +53,137 @@ export function SettingsView({
               </div>
             </Panel>
 
+            <Panel title={t.settings.healthCheckTitle} subtitle={t.settings.healthCheckSubtitle}>
+              <div className="space-y-3">
+                <div className="divide-y divide-white/[0.06]">
+                  <ToggleSwitch
+                    label={t.settings.healthCheckEnabled}
+                    checked={Boolean(settings.botHealthCheckEnabled)}
+                    onChange={(v) => setSettings({ ...settings, botHealthCheckEnabled: v })}
+                  />
+                  <ToggleSwitch
+                    label={t.settings.autoPurgeDeletedBots}
+                    checked={Boolean(settings.autoPurgeDeletedBots)}
+                    onChange={(v) => setSettings({ ...settings, autoPurgeDeletedBots: v })}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1.5">
+                    {t.settings.healthCheckIntervalHours}
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={720}
+                    className={`${INPUT_CLS} font-mono tabular-nums`}
+                    value={settings.botHealthCheckIntervalHours ?? 24}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        botHealthCheckIntervalHours: Number(e.target.value),
+                      })
+                    }
+                  />
+                  <div className="flex flex-wrap gap-1.5 mt-2">
+                    {[
+                      [24, t.settings.presetDaily],
+                      [72, t.settings.preset3Days],
+                      [168, t.settings.presetWeekly],
+                      [720, t.settings.presetMonthly],
+                    ].map(([hrs, label]) => (
+                      <button
+                        key={hrs}
+                        type="button"
+                        onClick={() =>
+                          setSettings({ ...settings, botHealthCheckIntervalHours: hrs })
+                        }
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer ${
+                          Number(settings.botHealthCheckIntervalHours) === hrs
+                            ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                            : 'bg-white/[0.04] border-white/[0.08] text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </Panel>
+
+            <Panel title={t.settings.supportTitle} subtitle={t.settings.supportSubtitle}>
+              <div className="space-y-3">
+                <ToggleSwitch
+                  label={t.settings.supportEnabled}
+                  checked={Boolean(settings.supportEnabled)}
+                  onChange={(v) => setSettings({ ...settings, supportEnabled: v })}
+                />
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1.5">
+                    {t.settings.supportHandle}
+                  </label>
+                  <input
+                    dir="ltr"
+                    className={`${INPUT_CLS} font-mono`}
+                    placeholder={t.settings.supportHandlePh}
+                    value={settings.supportHandle || ''}
+                    onChange={(e) => setSettings({ ...settings, supportHandle: e.target.value })}
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-xs text-zinc-400 mb-1.5">
+                      {t.settings.supportBtnFa}
+                    </label>
+                    <input
+                      className={INPUT_CLS}
+                      placeholder={t.settings.supportBtnFaPh}
+                      value={settings.supportButtonTextFa || ''}
+                      onChange={(e) =>
+                        setSettings({ ...settings, supportButtonTextFa: e.target.value })
+                      }
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-zinc-400 mb-1.5">
+                      {t.settings.supportBtnEn}
+                    </label>
+                    <input
+                      dir="ltr"
+                      className={INPUT_CLS}
+                      placeholder={t.settings.supportBtnEnPh}
+                      value={settings.supportButtonTextEn || ''}
+                      onChange={(e) =>
+                        setSettings({ ...settings, supportButtonTextEn: e.target.value })
+                      }
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1.5">
+                    {t.settings.supportMsgFa}
+                  </label>
+                  <textarea
+                    rows="2"
+                    className={INPUT_CLS}
+                    value={settings.supportMessageFa || ''}
+                    onChange={(e) => setSettings({ ...settings, supportMessageFa: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1.5">
+                    {t.settings.supportMsgEn}
+                  </label>
+                  <textarea
+                    rows="2"
+                    className={INPUT_CLS}
+                    value={settings.supportMessageEn || ''}
+                    onChange={(e) => setSettings({ ...settings, supportMessageEn: e.target.value })}
+                  />
+                </div>
+              </div>
+            </Panel>
+
             <Panel title={t.settings.promptsTitle}>
               <div className="space-y-3">
                 <div>

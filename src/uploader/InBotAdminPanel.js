@@ -22,6 +22,7 @@ import {
 } from '../core/auth/BotAdminPermissions.js';
 import {
   deleteFileCascade,
+  deleteBatchCascade,
   deleteForceJoinChannelCascade,
   getManagedBotStats,
   mergeBotSettings,
@@ -1479,7 +1480,7 @@ export class InBotAdminPanel {
         }
         const itemId = Number(parts[3]);
         if (isPack) {
-          await db.delete(botBatches).where(and(eq(botBatches.id, itemId), eq(botBatches.botId, bot.botId))).run();
+          await deleteBatchCascade(bot.botId, itemId);
         } else {
           await deleteFileCascade(bot.botId, itemId);
         }
@@ -1567,6 +1568,27 @@ export class InBotAdminPanel {
       }
       if (action === 'del') {
         const rowId = Number(parts[3]);
+        const row = await db.select().from(botAdmins).where(and(eq(botAdmins.id, rowId), eq(botAdmins.botId, bot.botId))).get();
+        if (!row) {
+          await this._renderAdminsList({ bot, client, chatId, page: 0, lang, messageId });
+          await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
+          return true;
+        }
+        const msg = richMessage()
+          .header('🗑', row.label || String(row.userId))
+          .quote(i18n.t('manager:bot_admins.confirm_remove', { name: row.label || String(row.userId) }, lang))
+          .build();
+        const kb = inlineKeyboard()
+          .button(i18n.t('manager:bot_admins.btn_confirm_remove', {}, lang), `adm:admins:delok:${rowId}`, { style: 'danger' })
+          .row()
+          .button(i18n.t('core:nav.cancel', {}, lang), `adm:admins:open:${rowId}`)
+          .row();
+        await this._sendOrEdit(client, chatId, messageId, { ...msg, reply_markup: kb.build() });
+        await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
+        return true;
+      }
+      if (action === 'delok') {
+        const rowId = Number(parts[3]);
         await db.delete(botAdmins).where(and(eq(botAdmins.id, rowId), eq(botAdmins.botId, bot.botId))).run();
         await this._renderAdminsList({ bot, client, chatId, page: 0, lang, messageId });
         await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
@@ -1625,6 +1647,31 @@ export class InBotAdminPanel {
         return true;
       }
       if (action === 'del') {
+        const id = Number(parts[3]);
+        const row = await db
+          .select()
+          .from(botForceJoinChannels)
+          .where(and(eq(botForceJoinChannels.id, id), eq(botForceJoinChannels.botId, bot.botId)))
+          .get();
+        if (!row) {
+          await this._renderForceJoinList({ bot, client, chatId, lang, messageId });
+          await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
+          return true;
+        }
+        const msg = richMessage()
+          .header('🗑', row.title || String(row.chatId))
+          .quote(i18n.t('manager:force_join.confirm_remove', { title: row.title || String(row.chatId) }, lang))
+          .build();
+        const kb = inlineKeyboard()
+          .button(i18n.t('manager:force_join.btn_confirm_remove', {}, lang), `adm:fj:delok:${id}`, { style: 'danger' })
+          .row()
+          .button(i18n.t('core:nav.cancel', {}, lang), 'adm:fj:list')
+          .row();
+        await this._sendOrEdit(client, chatId, messageId, { ...msg, reply_markup: kb.build() });
+        await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
+        return true;
+      }
+      if (action === 'delok') {
         const id = Number(parts[3]);
         await deleteForceJoinChannelCascade(bot.botId, id);
         await this._renderForceJoinList({ bot, client, chatId, lang, messageId });

@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Search, Star, Ban } from 'lucide-react';
 import { StatusBadge, Pagination, EmptyState } from '../components/ui.jsx';
+import { ConfirmDialog } from '../components/ConfirmDialog.jsx';
 
 export function UsersView({
   t,
@@ -12,6 +13,15 @@ export function UsersView({
   onGrantSlot,
   onToggleBan,
 }) {
+  const [confirmBanUser, setConfirmBanUser] = useState(null);
+
+  const handleBanClick = (user) => {
+    if (user.isBanned) {
+      onToggleBan(user.chatId);
+    } else {
+      setConfirmBanUser(user);
+    }
+  };
   return (
     <div className="space-y-4">
       {/* Toolbar */}
@@ -91,7 +101,7 @@ export function UsersView({
                           </button>
                           <button
                             type="button"
-                            onClick={() => onToggleBan(u.chatId)}
+                            onClick={() => handleBanClick(u)}
                             className={`h-8 px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
                               u.isBanned
                                 ? 'bg-emerald-500/12 hover:bg-emerald-500/20 border-emerald-500/25 text-emerald-300'
@@ -137,7 +147,7 @@ export function UsersView({
                   </button>
                   <button
                     type="button"
-                    onClick={() => onToggleBan(u.chatId)}
+                    onClick={() => handleBanClick(u)}
                     className={`min-h-[36px] px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 ${
                       u.isBanned
                         ? 'bg-emerald-500/12 border-emerald-500/25 text-emerald-300'
@@ -159,6 +169,30 @@ export function UsersView({
         total={usersMeta.total}
         isRtl={isRtl}
         onChange={onPageChange}
+      />
+
+      <ConfirmDialog
+        open={Boolean(confirmBanUser)}
+        title={t.users.confirmBanTitle}
+        description={t.users.confirmBanDesc}
+        details={
+          confirmBanUser && (
+            <>
+              <div className="font-semibold text-zinc-100">
+                {confirmBanUser.firstName || confirmBanUser.username || confirmBanUser.chatId}
+              </div>
+              <div className="font-mono text-zinc-400">
+                ID: {confirmBanUser.chatId}
+                {confirmBanUser.username ? ` • @${confirmBanUser.username}` : ''}
+              </div>
+            </>
+          )
+        }
+        confirmLabel={t.users.confirmBanBtn}
+        cancelLabel={t.bots.cancelDelete}
+        busyLabel={t.bots.deleting}
+        onCancel={() => setConfirmBanUser(null)}
+        onConfirm={() => onToggleBan(confirmBanUser.chatId)}
       />
     </div>
   );

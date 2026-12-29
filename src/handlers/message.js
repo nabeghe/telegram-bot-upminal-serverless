@@ -9,7 +9,12 @@ import { rateLimiter } from '../core/limits/RateLimiter.js';
 import { i18n } from '../core/i18n/I18n.js';
 import { richMessage, inlineKeyboard } from '../core/ui/RichMessage.js';
 import { registerAllActivities } from '../activities/registerActivities.js';
-import { buildHomeReplyKeyboard } from '../activities/HomeActivity.js';
+import {
+  buildHomeReplyKeyboard,
+  getSupportButtonLabel,
+  buildSupportReplyPayload,
+} from '../activities/HomeActivity.js';
+import { forceJoinService } from '../uploader/ForceJoinService.js';
 import {
   provisionManagedBot,
   getManagerBotUsername,
@@ -77,6 +82,7 @@ export default async function handleMessage(message, ctx) {
             lang,
             isAdmin,
             canCreate: Boolean(settings.allowNewBots && quotaAfterPay.canCreate),
+            settings,
           }),
         });
       }
@@ -130,6 +136,7 @@ export default async function handleMessage(message, ctx) {
       lang,
       isAdmin,
       canCreate: Boolean(settings.allowNewBots && quotaAfterCreate.canCreate),
+      settings,
     });
 
     if (!res.ok) {
@@ -181,6 +188,25 @@ export default async function handleMessage(message, ctx) {
   }
 
   const text = (message.text || '').trim();
+
+  // Global Platform Sponsor Force-Join on Manager Bot (platform admins are exempt)
+  if (!isAdmin && settings.sponsorForceJoinEnabled !== false) {
+    const fjCheck = await forceJoinService.checkManagerSponsors({
+      platformSettings: settings,
+      userId,
+      isAdmin,
+      isConfirmClick: false,
+    });
+    if (!fjCheck.passed) {
+      const prompt = forceJoinService.buildManagerPromptPayload({
+        channels: fjCheck.channels,
+        platformSettings: settings,
+        lang,
+      });
+      await api.sendMessage({ chat_id: chatId, ...prompt });
+      return;
+    }
+  }
 
   // Out-of-activity global commands
   if (text.startsWith('/start')) {
@@ -243,6 +269,23 @@ export default async function handleMessage(message, ctx) {
     navCtx.lang = nextLang;
     await navigationManager.goHome(chatId, navCtx, { forceNewMessage: true });
     return;
+  }
+  if (settings.supportEnabled) {
+    const supportCandidates = new Set(
+      [
+        getSupportButtonLabel(settings, 'fa'),
+        getSupportButtonLabel(settings, 'en'),
+        i18n.t('manager:home.btn_support', {}, 'fa'),
+        i18n.t('manager:home.btn_support', {}, 'en'),
+      ].filter(Boolean),
+    );
+    if (supportCandidates.has(text)) {
+      await api.sendMessage({
+        chat_id: chatId,
+        ...buildSupportReplyPayload(settings, lang),
+      });
+      return;
+    }
   }
 
   // Dispatch to active Activity

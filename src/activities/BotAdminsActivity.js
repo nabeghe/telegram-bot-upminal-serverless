@@ -68,6 +68,19 @@ export class BotAdminsActivity extends Activity {
           .text(i18n.t('uploader:panel.admins_perm_hint', {}, lang))
           .build();
 
+        if (this.state.confirmDeleteId === row.id) {
+          const confirmMsg = richMessage()
+            .header('🗑', row.label || String(row.userId))
+            .quote(i18n.t('manager:bot_admins.confirm_remove', { name: row.label || String(row.userId) }, lang))
+            .build();
+          const confirmKb = inlineKeyboard()
+            .button(i18n.t('manager:bot_admins.btn_confirm_remove', {}, lang), `badmin:delok:${row.id}`, { style: 'danger' })
+            .row()
+            .button(i18n.t('core:nav.cancel', {}, lang), 'badmin:delno')
+            .row();
+          return { ...confirmMsg, keyboard: confirmKb.buildRows() };
+        }
+
         const kb = inlineKeyboard()
           .button(
             isActive ? i18n.t('uploader:panel.btn_admin_disable', {}, lang) : i18n.t('uploader:panel.btn_admin_enable', {}, lang),
@@ -215,8 +228,19 @@ export class BotAdminsActivity extends Activity {
     }
     if (data.startsWith('badmin:del:')) {
       const id = Number(data.split(':')[2]);
+      await ctx.navigation.updateState(ctx.chatId, { confirmDeleteId: id });
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
+    if (data === 'badmin:delno') {
+      await ctx.navigation.updateState(ctx.chatId, { confirmDeleteId: null });
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
+    if (data.startsWith('badmin:delok:')) {
+      const id = Number(data.split(':')[2]);
       await db.delete(botAdmins).where(and(eq(botAdmins.id, id), eq(botAdmins.botId, bot.botId))).run();
-      await ctx.navigation.updateState(ctx.chatId, { adminRowId: null });
+      await ctx.navigation.updateState(ctx.chatId, { adminRowId: null, confirmDeleteId: null });
       await ctx.navigation.rerender(ctx.chatId, ctx);
       return true;
     }
@@ -286,6 +310,7 @@ export class BotAdminsActivity extends Activity {
         lang,
         isAdmin: Boolean(ctx.isAdmin),
         canCreate: Boolean(settings.allowNewBots && quota.canCreate),
+        settings,
       });
     };
 

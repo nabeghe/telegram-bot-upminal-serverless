@@ -21,6 +21,7 @@ import {
   BTN_PRIMARY,
   BTN_SECONDARY,
 } from '../components/ui.jsx';
+import { ConfirmDialog } from '../components/ConfirmDialog.jsx';
 
 const CHAT_TYPES = [
   { id: 'private', labelKey: 'chatPrivate' },
@@ -70,6 +71,7 @@ export function BroadcastView({
   onDeleteBroadcast,
 }) {
   const [linkInput, setLinkInput] = useState('');
+  const [confirmAction, setConfirmAction] = useState(null); // { type: 'cancel'|'delete', job }
   const [previewing, setPreviewing] = useState(false);
 
   const jobs = broadcastData.jobs || [];
@@ -700,7 +702,7 @@ export function BroadcastView({
                       {(isRunning || isPaused) && (
                         <button
                           type="button"
-                          onClick={() => onCancelBroadcast(job.id)}
+                          onClick={() => setConfirmAction({ type: 'cancel', job })}
                           className="h-8 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.09] text-zinc-200 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
                         >
                           <Square className="w-3 h-3" />
@@ -709,7 +711,7 @@ export function BroadcastView({
                       )}
                       <button
                         type="button"
-                        onClick={() => onDeleteBroadcast(job.id)}
+                        onClick={() => setConfirmAction({ type: 'delete', job })}
                         className="h-8 px-2.5 rounded-lg bg-red-500/12 hover:bg-red-500/20 border border-red-500/25 text-red-400 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -723,6 +725,42 @@ export function BroadcastView({
           )}
         </Panel>
       </div>
+
+      <ConfirmDialog
+        open={Boolean(confirmAction)}
+        tone={confirmAction?.type === 'cancel' ? 'warning' : 'danger'}
+        title={
+          confirmAction?.type === 'cancel'
+            ? t.broadcast.confirmCancelTitle
+            : t.broadcast.confirmDeleteTitle
+        }
+        description={
+          confirmAction?.type === 'cancel'
+            ? t.broadcast.confirmCancelDesc
+            : t.broadcast.confirmDeleteDesc
+        }
+        details={
+          confirmAction?.job && (
+            <div className="font-mono text-zinc-300 tabular-nums">
+              Job #{confirmAction.job.id} • {confirmAction.job.status} •{' '}
+              {confirmAction.job.sentCount ?? 0}/{confirmAction.job.totalRecipients ?? 0}
+            </div>
+          )
+        }
+        confirmLabel={
+          confirmAction?.type === 'cancel'
+            ? t.broadcast.confirmCancelBtn
+            : t.bots.confirmDeleteBtn
+        }
+        cancelLabel={t.bots.cancelDelete}
+        busyLabel={t.bots.deleting}
+        onCancel={() => setConfirmAction(null)}
+        onConfirm={() =>
+          confirmAction.type === 'cancel'
+            ? onCancelBroadcast(confirmAction.job.id)
+            : onDeleteBroadcast(confirmAction.job.id)
+        }
+      />
     </div>
   );
 }

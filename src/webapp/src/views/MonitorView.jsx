@@ -1,5 +1,5 @@
 import React from 'react';
-import { Zap, PlayCircle, Trash2, Eraser } from 'lucide-react';
+import { Zap, PlayCircle, Trash2, Eraser, ShieldCheck } from 'lucide-react';
 import { Panel, KpiCard, StatusBadge, EmptyState, BTN_SECONDARY } from '../components/ui.jsx';
 
 export function MonitorView({
@@ -64,6 +64,22 @@ export function MonitorView({
               value={`${monitor.stars?.totalStars ?? 0} XTR`}
               sub={`${monitor.stars?.txCount ?? 0} tx • ${t.monitor.globalCache}: ${monitor.caches?.globalForceJoin ?? 0} | ${t.monitor.botCache}: ${monitor.caches?.botForceJoin ?? 0}`}
             />
+            <KpiCard
+              label={t.monitor.healthCheck}
+              value={formatAgo(monitor.healthCheck?.at, monitor.nowSec)}
+              sub={
+                monitor.healthCheck
+                  ? `${t.monitor.checked}: ${monitor.healthCheck.checked ?? 0} • ${t.monitor.purged}: ${monitor.healthCheck.purged ?? 0} • ${t.monitor.cleanupQueue}: ${monitor.botCleanups?.active ?? 0}`
+                  : `${t.monitor.cleanupQueue}: ${monitor.botCleanups?.active ?? 0}`
+              }
+              statusTone={
+                (monitor.botCleanups?.active ?? 0) > 0
+                  ? 'amber'
+                  : monitor.healthCheck?.at
+                    ? 'emerald'
+                    : 'zinc'
+              }
+            />
           </div>
 
           {/* Worker Controls & Cache Flush */}
@@ -84,6 +100,14 @@ export function MonitorView({
               >
                 <PlayCircle className="w-4 h-4 text-emerald-400" />
                 <span>{t.monitor.wakePoller}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onMonitorAction('runBotHealthCheckNow')}
+                className={BTN_SECONDARY}
+              >
+                <ShieldCheck className="w-4 h-4 text-sky-400" />
+                <span>{t.monitor.runHealthCheck}</span>
               </button>
               <button
                 type="button"

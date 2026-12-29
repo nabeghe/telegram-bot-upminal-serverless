@@ -1,11 +1,13 @@
 import { db, kv, tasks } from 'sdk';
 import { eq, inArray, asc } from 'sdk/db';
-import { managedBots, broadcastJobs } from '../../tgcloud/schema.js';
+import { managedBots, broadcastJobs, botCleanups } from '../../tgcloud/schema.js';
 
 const HEARTBEAT_KEY = 'poller:heartbeat';
 const LOCK_KEY = 'poller:lease';
 const BROADCAST_STALE_SECONDS = 120;
 const MAX_BROADCAST_RECOVERIES_PER_TICK = 5;
+const CLEANUP_STALE_SECONDS = 60;
+const MAX_CLEANUP_RECOVERIES_PER_TICK = 2;
 
 function toUnixSec(val) {
   if (!val) return 0;
@@ -70,10 +72,43 @@ export default async function pollerWatchdog() {
     console.warn('Broadcast watchdog check failed:', err?.message || err);
   }
 
+  let cleanupsRecovered = 0;
+  try {
+    const pendingCleanups = await db
+      .select()
+      .from(botCleanups)
+      .where(inArray(botCleanups.status, ['pending', 'running']))
+      .orderBy(asc(botCleanups.id))
+      .limit(5)
+      .all();
+
+    for (const cleanup of pendingCleanups) {
+      if (cleanupsRecovered >= MAX_CLEANUP_RECOVERIES_PER_TICK) break;
+      const lastTouchSec = toUnixSec(cleanup.updatedAt) || toUnixSec(cleanup.createdAt);
+      if (lastTouchSec > 0 && nowSec - lastTouchSec < CLEANUP_STALE_SECONDS) {
+        continue;
+      }
+
+      const lockVal = await kv.get(`cleanup:bot:lock:${cleanup.botId}`).catch(() => null);
+      if (lockVal) continue;
+
+      await db
+        .update(botCleanups)
+        .set({ updatedAt: new Date() })
+        .where(eq(botCleanups.id, cleanup.id))
+        .run();
+
+      await tasks.enqueue('cleanupBotData', { botId: cleanup.botId, trigger: 'watchdog' });
+      cleanupsRecovered++;
+    }
+  } catch (err) {
+    console.warn('Bot cleanup watchdog check failed:', err?.message || err);
+  }
+
   try {
     await kv.set(
       'watchdog:heartbeat',
-      { at: nowSec, activeBots: activeCount, restarted, broadcastsRecovered },
+      { at: nowSec, activeBots: activeCount, restarted, broadcastsRecovered, cleanupsRecovered },
       { ttl: 600 },
     );
   } catch {}

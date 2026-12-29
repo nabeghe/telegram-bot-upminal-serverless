@@ -12,6 +12,10 @@
     "cleanup-deletions": {
       "task": "cleanupDeletions",
       "cron": "*/5 * * * *"
+    },
+    "bot-health-check": {
+      "task": "checkBotsHealth",
+      "cron": "15 * * * *"
     }
   }
 }

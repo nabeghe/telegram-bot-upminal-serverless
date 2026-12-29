@@ -35,7 +35,10 @@ Use this skill whenever you add, modify, debug, or optimize any file under `src/
   - `cleanupDeletions.js` queries up to 200 due rows, packs up to 10 chats / 30 messages per batch (`{ items: [...] }`), dispatches up to 7 parallel batches, and **self-chains** (`{ chain: true, depth: depth + 1 }`, `delay: 2`, max depth `20`) whenever a backlog remains.
   - `deleteMessages.js` accepts both single-chat and `{ items: [...] }` payloads, caches one `BotApiClient` per unique `botId`, executes chats concurrently via `Promise.all`, clears `del:inflight:<botId>:<chatId>` in `finally`, and aggregates `429` retries into a single re-enqueued task.
 - **Watchdog Recovery (`pollerWatchdog.js`):**
-  - Enqueues at most `1` `pollManagedBots` + `5` stalled `runBroadcast` jobs = `6 <= 10` per minute tick, updating `broadcast_jobs.updatedAt` before re-enqueuing to prevent duplicate recovery on the next tick.
+  - Enqueues at most `1` `pollManagedBots` + `5` stalled `runBroadcast` jobs + `2` stalled `cleanupBotData` jobs = `8 <= 10` per minute tick, updating `updatedAt` before re-enqueuing to prevent duplicate recovery on the next tick.
+- **Periodic Bot Health Audit (`checkBotsHealth.js`) & Chunked Cascade Purge (`cleanupBotData.js`):**
+  - `checkBotsHealth` runs on an hourly Cron (`15 * * * *`), gated by admin-configurable `botHealthCheckEnabled` & `botHealthCheckIntervalHours` (`1..720h`, default `24h` daily). Processes `<= 6` bots/tick with cursor self-chaining (`<= 7` worst-case enqueues/run). Confirms `401` tokens via `api.getManagedBotToken` before auto-purging (`autoPurgeDeletedBots`).
+  - `deleteManagedBotCascade` detaches relays, cancels target broadcasts, deletes `managed_bots` immediately, runs 1 bounded inline chunk (`<= 2000` rows), and offloads remaining rows of large bots to `bot_cleanups` + self-chaining `cleanupBotData` (`400` rows/chunk, `2400` rows/run, lease-owned `cleanup:bot:lock:<botId>`).
 
 ## Verification Checklist After Editing Any Task
 1. Verify worst-case `tasks.enqueue` count per run is `<= 10`.

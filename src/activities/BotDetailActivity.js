@@ -33,6 +33,19 @@ export class BotDetailActivity extends Activity {
       return { ...msg, keyboard: [] };
     }
 
+    if (this.state.confirmRotate) {
+      const msg = richMessage()
+        .header('🔑', i18n.t('manager:bots.detail_title', { username: bot.username }, lang))
+        .quote(i18n.t('manager:bots.confirm_rotate', { username: bot.username }, lang))
+        .build();
+      const kb = inlineKeyboard()
+        .button(i18n.t('manager:bots.btn_confirm_rotate', {}, lang), 'bot:rotate_yes', { style: 'danger' })
+        .row()
+        .button(i18n.t('core:nav.cancel', {}, lang), 'bot:rotate_no')
+        .row();
+      return { ...msg, keyboard: kb.buildRows() };
+    }
+
     if (this.state.confirmDelete) {
       const msg = richMessage()
         .header('🗑', i18n.t('manager:bots.detail_title', { username: bot.username }, lang))
@@ -189,12 +202,31 @@ export class BotDetailActivity extends Activity {
         });
         return true;
       }
+      await ctx.navigation.updateState(ctx.chatId, { confirmRotate: true });
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
+    if (data === 'bot:rotate_no') {
+      await ctx.navigation.updateState(ctx.chatId, { confirmRotate: false });
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
+    if (data === 'bot:rotate_yes') {
+      if (bot.status === 'suspended') {
+        await api.answerCallbackQuery({
+          callback_query_id: callbackQuery.id,
+          text: i18n.t('manager:bots.status_suspended', {}, lang),
+          show_alert: true,
+        });
+        return true;
+      }
       await rotateManagedBotToken(botId);
       await api.answerCallbackQuery({
         callback_query_id: callbackQuery.id,
         text: i18n.t('manager:bots.token_rotated', { username: bot.username }, lang),
         show_alert: true,
       });
+      await ctx.navigation.updateState(ctx.chatId, { confirmRotate: false });
       await ctx.navigation.rerender(ctx.chatId, ctx);
       return true;
     }

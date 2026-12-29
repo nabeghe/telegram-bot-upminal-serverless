@@ -1,6 +1,7 @@
 import { db, api } from 'sdk';
 import { eq, and, asc, sql } from 'sdk/db';
 import {
+  botAdmins,
   botForceJoinChannels,
   botForceJoinMembers,
   globalForceJoinChannels,
@@ -9,14 +10,28 @@ import {
 } from '../../tgcloud/schema.js';
 import { inlineKeyboard, richMessage } from '../core/ui/RichMessage.js';
 import { i18n } from '../core/i18n/I18n.js';
+import { adminManager } from '../core/auth/AdminManager.js';
 import { formatUploaderMessage } from './MessageFormatter.js';
 
 const JOINED_STATUSES = new Set(['member', 'administrator', 'creator']);
 
-function matchesRole(applyOn, role) {
+export function matchesRole(applyOn, role) {
   const mode = applyOn || 'uploader';
-  if (mode === 'both') return true;
+  if (mode === 'all') return true;
+  if (mode === 'both') return role === 'uploader' || role === 'relay';
   return mode === role;
+}
+
+export async function isBotAdminUser(bot, userId) {
+  const uid = Number(userId);
+  if (!bot || !Number.isFinite(uid)) return false;
+  if (Number(bot.ownerUserId) === uid) return true;
+  const row = await db
+    .select({ userId: botAdmins.userId, canUpload: botAdmins.canUpload })
+    .from(botAdmins)
+    .where(and(eq(botAdmins.botId, Number(bot.botId)), eq(botAdmins.userId, uid)))
+    .get();
+  return Boolean(row && Number(row.userId) === uid && row.canUpload !== false);
 }
 
 export class ForceJoinService {
@@ -34,9 +49,16 @@ export class ForceJoinService {
     userId,
     role = 'uploader',
     isConfirmClick = false,
+    isBotAdmin = null,
+    isPlatformAdmin = null,
   }) {
-    // 1. Platform Global Sponsor Force-Join
-    if (platformSettings.sponsorForceJoinEnabled !== false) {
+    const platformAdmin =
+      isPlatformAdmin !== null ? Boolean(isPlatformAdmin) : await adminManager.isAdmin(userId);
+    const botAdmin =
+      isBotAdmin !== null ? Boolean(isBotAdmin) : await isBotAdminUser(bot, userId);
+
+    // 1. Platform Global Sponsor Force-Join (platform admins are exempt)
+    if (!platformAdmin && platformSettings.sponsorForceJoinEnabled !== false) {
       const sponsorResult = await this._checkGlobalSponsors({
         bot,
         platformSettings,
@@ -49,21 +71,40 @@ export class ForceJoinService {
       }
     }
 
-    // 2. Per-Bot Force-Join
-    const botResult = await this._checkBotChannels({
-      bot,
-      botSettings,
-      client,
-      fallbackClient,
-      userId,
-      role,
-      forceFresh: isConfirmClick,
-    });
-    if (!botResult.passed) {
-      return { passed: false, type: 'bot', channels: botResult.channels };
+    // 2. Per-Bot Force-Join (bot owner, active bot sub-admins, and platform admins are exempt)
+    if (!botAdmin && !platformAdmin) {
+      const botResult = await this._checkBotChannels({
+        bot,
+        botSettings,
+        client,
+        fallbackClient,
+        userId,
+        role,
+        forceFresh: isConfirmClick,
+      });
+      if (!botResult.passed) {
+        return { passed: false, type: 'bot', channels: botResult.channels };
+      }
     }
 
     return { passed: true };
+  }
+
+  /**
+   * Evaluates Global Platform Sponsor Force-Join for the Main Manager Bot (`role = 'manager'`).
+   * Platform admins are always exempt.
+   */
+  async checkManagerSponsors({ platformSettings, userId, isAdmin = false, isConfirmClick = false }) {
+    if (isAdmin || platformSettings.sponsorForceJoinEnabled === false) {
+      return { passed: true, channels: [] };
+    }
+    return this._checkGlobalSponsors({
+      bot: { botId: 0 },
+      platformSettings,
+      userId,
+      role: 'manager',
+      isConfirmClick,
+    });
   }
 
   /**
@@ -90,6 +131,7 @@ export class ForceJoinService {
         return false;
       }
       if (ch.targetScope === 'selected') {
+        if (role === 'manager') return false;
         const ids = Array.isArray(ch.targetBotIds) ? ch.targetBotIds.map(Number) : [];
         return ids.includes(Number(bot.botId));
       }
@@ -408,6 +450,29 @@ export class ForceJoinService {
       kb.url(`📢 ${ch.title}`, ch.inviteLink, { style: 'primary' }).row();
     }
     kb.button(i18n.t('uploader:btn_verify_join', {}, lang), `verify:${secret}`, { style: 'success' }).row();
+
+    const rich = richMessage().raw(text).build();
+    return {
+      ...rich,
+      reply_markup: kb.buildMarkup(),
+    };
+  }
+
+  /**
+   * Build the Rich Message + Styled Inline Keyboard for Global Sponsor Force-Join on the Manager Bot.
+   */
+  buildManagerPromptPayload({ channels, platformSettings, lang }) {
+    const customSponsor = lang === 'fa' ? platformSettings.sponsorMessageFa : platformSettings.sponsorMessageEn;
+    const text =
+      customSponsor && customSponsor.trim()
+        ? customSponsor
+        : i18n.t('manager:sponsor.prompt', {}, lang);
+
+    const kb = inlineKeyboard();
+    for (const ch of channels) {
+      kb.url(`📢 ${ch.title}`, ch.inviteLink, { style: 'primary' }).row();
+    }
+    kb.button(i18n.t('manager:sponsor.btn_verify', {}, lang), 'mgr:fj:verify', { style: 'success' }).row();
 
     const rich = richMessage().raw(text).build();
     return {

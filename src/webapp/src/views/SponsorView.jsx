@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Plus, Eraser, CheckCircle2, PauseCircle, Trash2 } from 'lucide-react';
 import { Panel, StatusBadge, EmptyState, INPUT_CLS, BTN_PRIMARY } from '../components/ui.jsx';
+import { ConfirmDialog } from '../components/ConfirmDialog.jsx';
 
 export function SponsorView({
   t,
@@ -12,6 +13,7 @@ export function SponsorView({
   onDeleteSponsor,
   onClearGlobalCache,
 }) {
+  const [confirmChannel, setConfirmChannel] = useState(null);
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
       {/* Add Sponsor Form */}
@@ -60,6 +62,8 @@ export function SponsorView({
                 value={sponsorForm.applyOn}
                 onChange={(e) => setSponsorForm({ ...sponsorForm, applyOn: e.target.value })}
               >
+                <option value="all">{t.sponsor.applyAll}</option>
+                <option value="manager">{t.sponsor.applyManager}</option>
                 <option value="both">{t.sponsor.applyBoth}</option>
                 <option value="uploader">{t.sponsor.applyUploader}</option>
                 <option value="relay">{t.sponsor.applyRelay}</option>
@@ -126,7 +130,17 @@ export function SponsorView({
                     </div>
                     <div className="text-xs text-zinc-500 truncate mt-0.5">{ch.inviteLink}</div>
                     <div className="text-[11px] text-zinc-400 mt-2 flex flex-wrap items-center gap-2 tabular-nums">
-                      <StatusBadge tone="zinc">{ch.applyOn || 'both'}</StatusBadge>
+                      <StatusBadge tone="zinc">
+                        {ch.applyOn === 'all'
+                          ? t.sponsor.applyAll
+                          : ch.applyOn === 'manager'
+                            ? t.sponsor.applyManager
+                            : ch.applyOn === 'uploader'
+                              ? t.sponsor.applyUploader
+                              : ch.applyOn === 'relay'
+                                ? t.sponsor.applyRelay
+                                : t.sponsor.applyBoth}
+                      </StatusBadge>
                       {ch.chatId && <span className="font-mono text-zinc-400">ID: {ch.chatId}</span>}
                       <span>
                         {t.sponsor.impressions}: {ch.currentImpressions || 0}
@@ -155,7 +169,7 @@ export function SponsorView({
                     </button>
                     <button
                       type="button"
-                      onClick={() => onDeleteSponsor(ch.id)}
+                      onClick={() => setConfirmChannel(ch)}
                       className="w-9 h-9 rounded-lg bg-red-500/12 hover:bg-red-500/20 border border-red-500/25 text-red-400 flex items-center justify-center cursor-pointer"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -167,6 +181,25 @@ export function SponsorView({
           )}
         </Panel>
       </div>
+
+      <ConfirmDialog
+        open={Boolean(confirmChannel)}
+        title={t.sponsor.confirmDeleteTitle}
+        description={t.sponsor.confirmDeleteDesc}
+        details={
+          confirmChannel && (
+            <>
+              <div className="font-semibold text-zinc-100">{confirmChannel.title}</div>
+              <div className="text-zinc-400 truncate">{confirmChannel.inviteLink}</div>
+            </>
+          )
+        }
+        confirmLabel={t.bots.confirmDeleteBtn}
+        cancelLabel={t.bots.cancelDelete}
+        busyLabel={t.bots.deleting}
+        onCancel={() => setConfirmChannel(null)}
+        onConfirm={() => onDeleteSponsor(confirmChannel.id)}
+      />
     </div>
   );
 }

@@ -12,7 +12,18 @@
     "kb_my_bots": "🤖 My Bots",
     "kb_my_vaults": "🗄 My Vaults",
     "btn_help": "📖 Guide & Features",
-    "btn_admin": "🛡 Admin Panel (Mini App)"
+    "btn_admin": "🛡 Admin Panel (Mini App)",
+    "btn_support": "💬 Support"
+  },
+  "support": {
+    "title": "Support",
+    "desc": "To contact support, please message the ID below:\n\n👤 {handle}",
+    "id_label": "Support ID",
+    "btn_contact": "💬 Contact Support"
+  },
+  "sponsor": {
+    "prompt": "🌟 <b>Membership Required</b>\nTo use this bot, please join the channels below first, then tap «✅ I Joined / Check Again»:",
+    "btn_verify": "✅ I Joined / Check Again"
   },
   "create": {
     "title": "Create a New Uploader Bot",
@@ -64,6 +75,8 @@
     "btn_pause": "⏸ Pause Bot",
     "btn_resume": "▶️ Resume Bot",
     "btn_rotate_token": "🔑 Rotate Token",
+    "confirm_rotate": "⚠️ Are you sure you want to rotate the token for @{username}?\n\nThe previous token will be invalidated immediately and replaced with a new one.",
+    "btn_confirm_rotate": "🔑 Yes, Rotate Token",
     "btn_delete": "🗑 Delete Bot",
     "confirm_delete": "⚠️ Choose how to delete @{username}:\n\n● «Keep Vaults & Archive Files»: removes the bot while preserving independent vaults and archiving files so a replacement bot can adopt them in 1 tap.\n● «Delete Bot & Files»: permanently deletes the bot and its files (independent vaults stay in My Vaults).",
     "btn_confirm_delete_archive": "♻️ Delete Bot (Keep Vaults & Archive Files)",
@@ -155,14 +168,16 @@
     "filter_all": "All",
     "filter_issues": "⚠️ Issues",
     "updated_ok": "✅ File updated.",
-    "deleted_ok": "✅ File deleted."
+    "deleted_ok": "✅ File deleted.",
+    "confirm_delete": "⚠️ Are you sure you want to permanently delete «{name}»? This cannot be undone.",
+    "btn_confirm_delete": "🗑 Yes, Delete File"
   },
   "force_join": {
     "title": "Force-Join Channels — @{username}",
-    "desc": "End users must join these channels/groups before downloading files.",
+    "desc": "End users must join these channels/groups before downloading files.\n\nℹ️ Note: The bot owner and admins are automatically exempt from force-join — test your links using a non-admin account.",
     "empty": "No force-join channels configured.",
     "btn_add": "➕ Add Force-Join Channel",
-    "ask_chat": "To add a Force-Join channel (@{username} must be an admin in the channel), send one of the following:\n● A <b>forwarded message</b> from that channel\n● Numeric channel/group ID (e.g. <code>-1001234567890</code> — you can get it from @ShowChatIdBot)\n● Or a public channel @username (e.g. <code>@my_channel</code>)",
+    "ask_chat": "To add a Force-Join channel (@{username} must be an admin in the channel), send one of the following:\n● A <b>forwarded message</b> from that channel\n● Numeric channel/group ID (e.g. <code>-1001234567890</code> — you can get it from @ShowChatIdBot)\n● Or a public channel @username (e.g. <code>@my_channel</code>)\n\nℹ️ <b>Important:</b> The bot owner and sub-admins are automatically exempt from force-join — use a non-admin account when testing.",
     "ask_title": "Send the button display title:",
     "ask_link": "Send the channel/group invite link (https://t.me/...):",
     "ask_apply_on": "Where should this force-join channel be enforced?",
@@ -173,9 +188,11 @@
     "btn_mode_permanent": "♾ Permanent",
     "btn_mode_quota": "🎯 Quota (Target Joins)",
     "ask_quota": "Send the target join count (e.g. 500):",
-    "added_ok": "✅ Force-join channel «{title}» added.",
+    "added_ok": "✅ Force-join channel «{title}» added.\n\nℹ️ Note: You (the owner) and bot admins are exempt from force-join — test with a non-admin account to verify.",
     "btn_toggle": "Toggle Active",
-    "btn_remove": "🗑 Remove"
+    "btn_remove": "🗑 Remove",
+    "confirm_remove": "⚠️ Are you sure you want to remove force-join channel «{title}» and its membership cache?",
+    "btn_confirm_remove": "🗑 Yes, Remove Channel"
   },
   "bot_admins": {
     "title": "Admins & Uploaders — @{username}",
@@ -186,7 +203,9 @@
     "ask_user_id": "Add an uploader admin using any of these methods:\n1. Tap «👤 Pick User from Telegram» on the keyboard below.\n2. Forward a message from the target user.\n3. Send their numeric Telegram User ID or @username (you can get a user's numeric ID using @ShowChatIdBot).",
     "user_not_found": "⚠️ Could not identify that user. Please use «👤 Pick User from Telegram» or send a valid numeric User ID.",
     "added_ok": "✅ {user_id} has been added as an uploader admin.",
-    "btn_remove": "🗑 Remove Admin"
+    "btn_remove": "🗑 Remove Admin",
+    "confirm_remove": "⚠️ Are you sure you want to remove sub-admin «{name}»? All their permissions will be revoked immediately.",
+    "btn_confirm_remove": "🗑 Yes, Remove Admin"
   },
   "bot_users": {
     "title": "Bot Users — @{username}",

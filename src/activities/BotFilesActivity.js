@@ -128,6 +128,19 @@ export class BotFilesActivity extends Activity {
           ])
           .build();
 
+        if (this.state.confirmDelete) {
+          const confirmMsg = richMessage()
+            .header('🗑', file.fileName || file.secret)
+            .quote(i18n.t('manager:files.confirm_delete', { name: file.fileName || file.secret }, lang))
+            .build();
+          const confirmKb = inlineKeyboard()
+            .button(i18n.t('manager:files.btn_confirm_delete', {}, lang), 'file:delete_yes', { style: 'danger' })
+            .row()
+            .button(i18n.t('core:nav.cancel', {}, lang), 'file:delete_no')
+            .row();
+          return { ...confirmMsg, keyboard: confirmKb.buildRows() };
+        }
+
         const kb = inlineKeyboard()
           .button(i18n.t('manager:files.btn_preview', {}, lang), 'file:view', { style: 'success' })
           .row()
@@ -315,12 +328,22 @@ export class BotFilesActivity extends Activity {
       return true;
     }
     if (data === 'file:delete' && this.state.fileId) {
+      await ctx.navigation.updateState(ctx.chatId, { confirmDelete: true });
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
+    if (data === 'file:delete_no' && this.state.fileId) {
+      await ctx.navigation.updateState(ctx.chatId, { confirmDelete: false });
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
+    if (data === 'file:delete_yes' && this.state.fileId) {
       await deleteFileCascade(bot.botId, this.state.fileId);
       await api.answerCallbackQuery({
         callback_query_id: callbackQuery.id,
         text: i18n.t('manager:files.deleted_ok', {}, lang),
       });
-      await ctx.navigation.updateState(ctx.chatId, { fileId: null, step: null });
+      await ctx.navigation.updateState(ctx.chatId, { fileId: null, step: null, confirmDelete: false });
       await ctx.navigation.rerender(ctx.chatId, ctx);
       return true;
     }

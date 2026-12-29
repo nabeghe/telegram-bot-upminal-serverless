@@ -52,7 +52,7 @@ export class CreateBotActivity extends Activity {
 
     return {
       ...msg,
-      replyMarkup: buildHomeReplyKeyboard({ lang, isAdmin, canCreate: true }),
+      replyMarkup: buildHomeReplyKeyboard({ lang, isAdmin, canCreate: true, settings }),
     };
   }
 

@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { Panel, StatusBadge, EmptyState, INPUT_CLS, BTN_PRIMARY } from '../components/ui.jsx';
+import { ConfirmDialog } from '../components/ConfirmDialog.jsx';
 
 export function AdminsView({
   t,
@@ -11,6 +12,7 @@ export function AdminsView({
   onAddAdmin,
   onRemoveAdmin,
 }) {
+  const [confirmAdmin, setConfirmAdmin] = useState(null);
   const items = adminsData.items || [];
 
   return (
@@ -102,7 +104,7 @@ export function AdminsView({
                     {admin?.isSuperAdmin && (
                       <button
                         type="button"
-                        onClick={() => onRemoveAdmin(a.userId)}
+                        onClick={() => setConfirmAdmin(a)}
                         className="w-9 h-9 rounded-lg bg-red-500/12 hover:bg-red-500/20 border border-red-500/25 text-red-400 flex items-center justify-center shrink-0 cursor-pointer"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -115,6 +117,27 @@ export function AdminsView({
           </Panel>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={Boolean(confirmAdmin)}
+        title={t.admins.confirmRemoveTitle}
+        description={t.admins.confirmRemoveDesc}
+        details={
+          confirmAdmin && (
+            <>
+              <div className="font-semibold text-zinc-100">
+                {confirmAdmin.label || confirmAdmin.userId}
+              </div>
+              <div className="font-mono text-zinc-400">ID: {confirmAdmin.userId}</div>
+            </>
+          )
+        }
+        confirmLabel={t.bots.confirmDeleteBtn}
+        cancelLabel={t.bots.cancelDelete}
+        busyLabel={t.bots.deleting}
+        onCancel={() => setConfirmAdmin(null)}
+        onConfirm={() => onRemoveAdmin(confirmAdmin.userId)}
+      />
     </div>
   );
 }

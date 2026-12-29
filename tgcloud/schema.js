@@ -203,6 +203,7 @@ export const botFileVaultMessages = table('bot_file_vault_messages', {
   createdAt: integer('created_at', { mode: 'timestamp' }).default(sql`(unixepoch())`),
 }, (t) => ({
   fileOrderIdx: index('idx_file_vault_msgs_file').on(t.fileId, t.isHealthy, t.sortOrder),
+  botIdx: index('idx_file_vault_msgs_bot').on(t.botId),
 }));
 
 /**
@@ -239,6 +240,7 @@ export const botForceJoinMembers = table('bot_force_join_members', {
   checkedAt: integer('checked_at').default(0), // unix seconds
 }, (t) => ({
   channelUserUnique: uniqueIndex('uidx_bot_fj_members').on(t.channelId, t.userId),
+  botIdx: index('idx_bot_fj_members_bot').on(t.botId),
 }));
 
 /**
@@ -281,6 +283,7 @@ export const globalForceJoinLogs = table('global_force_join_logs', {
   lastConfirmedAt: integer('last_confirmed_at').default(0), // unix seconds
 }, (t) => ({
   channelBotUserUnique: uniqueIndex('uidx_global_fj_logs').on(t.channelId, t.botId, t.userId),
+  botIdx: index('idx_global_fj_logs_bot').on(t.botId),
 }));
 
 /**
@@ -299,6 +302,7 @@ export const scheduledDeletions = table('scheduled_deletions', {
   createdAt: integer('created_at', { mode: 'timestamp' }).default(sql`(unixepoch())`),
 }, (t) => ({
   statusDueIdx: index('idx_sched_del_status_due').on(t.status, t.deleteAt),
+  botIdx: index('idx_sched_del_bot').on(t.botId),
 }));
 
 /**
@@ -379,4 +383,25 @@ export const broadcastJobs = table('broadcast_jobs', {
   updatedAt: integer('updated_at', { mode: 'timestamp' }).default(sql`(unixepoch())`),
 }, (t) => ({
   statusIdx: index('idx_broadcast_jobs_status').on(t.status),
+  targetBotIdx: index('idx_broadcast_jobs_target_bot').on(t.targetBotId),
+}));
+
+/**
+ * 20. Pending / Running Background Cascade Purge Jobs for Deleted Managed Bots
+ * Tracks chunked background deletion so large bots (10k+ files/chats) never lock SQLite
+ * or exceed serverless isolate timeouts, and survive crashes via watchdog recovery.
+ */
+export const botCleanups = table('bot_cleanups', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  botId: integer('bot_id').unique().notNull(),
+  ownerUserId: integer('owner_user_id'),
+  preserveFiles: boolean('preserve_files').default(false),
+  reason: text('reason').default('manual'), // 'manual' | 'admin' | 'bot_deleted_on_telegram'
+  status: text('status').default('pending'), // 'pending' | 'running' | 'done' | 'failed'
+  deletedRows: integer('deleted_rows').default(0),
+  lastError: text('last_error'),
+  createdAt: integer('created_at', { mode: 'timestamp' }).default(sql`(unixepoch())`),
+  updatedAt: integer('updated_at', { mode: 'timestamp' }).default(sql`(unixepoch())`),
+}, (t) => ({
+  statusIdx: index('idx_bot_cleanups_status').on(t.status),
 }));

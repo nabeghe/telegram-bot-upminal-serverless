@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Search, PlayCircle, PauseCircle, Trash2 } from 'lucide-react';
 import { StatusBadge, Pagination, EmptyState } from '../components/ui.jsx';
+import { ConfirmDialog } from '../components/ConfirmDialog.jsx';
 
 export function BotsView({
   t,
@@ -12,6 +13,7 @@ export function BotsView({
   onToggleSuspend,
   onDelete,
 }) {
+  const [confirmBot, setConfirmBot] = useState(null);
   return (
     <div className="space-y-4">
       {/* Toolbar */}
@@ -101,7 +103,7 @@ export function BotsView({
                             </button>
                             <button
                               type="button"
-                              onClick={() => onDelete(b.botId)}
+                              onClick={() => setConfirmBot(b)}
                               title={t.bots.delete}
                               className="w-8 h-8 rounded-lg bg-red-500/12 hover:bg-red-500/20 border border-red-500/25 text-red-400 flex items-center justify-center cursor-pointer"
                             >
@@ -158,7 +160,7 @@ export function BotsView({
                     </button>
                     <button
                       type="button"
-                      onClick={() => onDelete(b.botId)}
+                      onClick={() => setConfirmBot(b)}
                       className="w-9 h-9 rounded-lg bg-red-500/12 border border-red-500/25 text-red-400 flex items-center justify-center"
                       title={t.bots.delete}
                     >
@@ -177,6 +179,28 @@ export function BotsView({
         total={botsMeta.total}
         isRtl={isRtl}
         onChange={onPageChange}
+      />
+
+      <ConfirmDialog
+        open={Boolean(confirmBot)}
+        title={t.bots.confirmDeleteTitle}
+        description={t.bots.confirmDeleteDesc}
+        details={
+          confirmBot && (
+            <>
+              <div className="font-semibold text-zinc-100">@{confirmBot.username}</div>
+              <div className="font-mono text-zinc-400 tabular-nums">
+                ID: {confirmBot.botId} • {confirmBot.filesCount ?? 0} {t.bots.files} •{' '}
+                {confirmBot.usersCount ?? 0} {t.bots.users}
+              </div>
+            </>
+          )
+        }
+        confirmLabel={t.bots.confirmDeleteBtn}
+        cancelLabel={t.bots.cancelDelete}
+        busyLabel={t.bots.deleting}
+        onCancel={() => setConfirmBot(null)}
+        onConfirm={() => onDelete(confirmBot.botId)}
       />
     </div>
   );

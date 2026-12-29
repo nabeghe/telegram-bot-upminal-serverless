@@ -7,6 +7,7 @@ import { rateLimiter } from '../core/limits/RateLimiter.js';
 import { i18n } from '../core/i18n/I18n.js';
 import { registerAllActivities } from '../activities/registerActivities.js';
 import { syncOwnerLanguageToManagedBots } from '../services/ManagedBotService.js';
+import { forceJoinService } from '../uploader/ForceJoinService.js';
 
 registerAllActivities();
 
@@ -67,6 +68,67 @@ export default async function handleCallbackQuery(callbackQuery, ctx) {
   };
 
   try {
+    // Global Platform Sponsor Force-Join verification button on Manager Bot
+    if (data === 'mgr:fj:verify') {
+      const fjCheck = await forceJoinService.checkManagerSponsors({
+        platformSettings: settings,
+        userId,
+        isAdmin,
+        isConfirmClick: true,
+      });
+      if (!fjCheck.passed) {
+        const prompt = forceJoinService.buildManagerPromptPayload({
+          channels: fjCheck.channels,
+          platformSettings: settings,
+          lang,
+        });
+        if (callbackQuery.message?.message_id) {
+          try {
+            await api.editMessageText({
+              chat_id: chatId,
+              message_id: callbackQuery.message.message_id,
+              ...prompt,
+            });
+          } catch {}
+        }
+        await api.answerCallbackQuery({
+          callback_query_id: callbackQuery.id,
+          text: i18n.t('uploader:still_not_joined', {}, lang),
+          show_alert: true,
+        });
+        return;
+      }
+
+      if (callbackQuery.message?.message_id) {
+        try {
+          await api.deleteMessage({ chat_id: chatId, message_id: callbackQuery.message.message_id });
+        } catch {}
+      }
+      await api.answerCallbackQuery({ callback_query_id: callbackQuery.id, text: '✅' });
+      await navigationManager.goHome(chatId, navCtx, { forceNewMessage: true });
+      return;
+    }
+
+    // Enforce Global Platform Sponsor Force-Join on Manager Bot callbacks (admins exempt)
+    if (!isAdmin && settings.sponsorForceJoinEnabled !== false) {
+      const fjCheck = await forceJoinService.checkManagerSponsors({
+        platformSettings: settings,
+        userId,
+        isAdmin,
+        isConfirmClick: false,
+      });
+      if (!fjCheck.passed) {
+        const prompt = forceJoinService.buildManagerPromptPayload({
+          channels: fjCheck.channels,
+          platformSettings: settings,
+          lang,
+        });
+        await api.sendMessage({ chat_id: chatId, ...prompt });
+        await api.answerCallbackQuery({ callback_query_id: callbackQuery.id });
+        return;
+      }
+    }
+
     // Global out-of-activity callbacks
     if (data === 'nav:home') {
       await navigationManager.goHome(chatId, navCtx);

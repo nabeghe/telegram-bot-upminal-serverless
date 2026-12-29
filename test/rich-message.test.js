@@ -6,7 +6,11 @@ import {
   replyKeyboard,
   removeKeyboard,
 } from '../src/core/ui/RichMessage.js';
-import { buildHomeReplyKeyboard } from '../src/activities/HomeActivity.js';
+import {
+  buildHomeReplyKeyboard,
+  getSupportButtonLabel,
+  buildSupportReplyPayload,
+} from '../src/activities/HomeActivity.js';
 
 describe('RichMessage & Keyboards', () => {
   it('escapes HTML special characters safely', () => {
@@ -120,5 +124,64 @@ describe('RichMessage & Keyboards', () => {
       if (prevUrl === undefined) delete process.env.MINIAPP_URL;
       else process.env.MINIAPP_URL = prevUrl;
     }
+  });
+
+  it('appends optional Support button at the bottom of Home ReplyKeyboard when enabled', () => {
+    const disabledMarkup = buildHomeReplyKeyboard({
+      lang: 'fa',
+      isAdmin: false,
+      canCreate: true,
+      settings: { supportEnabled: false, supportHandle: '@my_support' },
+    });
+    expect(disabledMarkup.keyboard).toHaveLength(3);
+    expect(getSupportButtonLabel({ supportEnabled: false, supportHandle: '@my_support' }, 'fa')).toBeNull();
+
+    const enabledMarkup = buildHomeReplyKeyboard({
+      lang: 'fa',
+      isAdmin: true,
+      canCreate: true,
+      settings: { supportEnabled: true, supportHandle: '@my_support' },
+    });
+    const lastRow = enabledMarkup.keyboard[enabledMarkup.keyboard.length - 1];
+    expect(lastRow).toEqual([{ text: '💬 پشتیبانی' }]);
+
+    const customLabelMarkup = buildHomeReplyKeyboard({
+      lang: 'en',
+      isAdmin: false,
+      canCreate: true,
+      settings: {
+        supportEnabled: true,
+        supportHandle: 'my_support',
+        supportButtonTextEn: '🛟 Help Desk',
+      },
+    });
+    expect(customLabelMarkup.keyboard[customLabelMarkup.keyboard.length - 1]).toEqual([
+      { text: '🛟 Help Desk' },
+    ]);
+  });
+
+  it('builds Support reply payload with normalized @handle and Telegram contact button', () => {
+    const payload = buildSupportReplyPayload(
+      { supportEnabled: true, supportHandle: 'my_support_id' },
+      'fa',
+    );
+    expect(payload.text).toContain('@my_support_id');
+    expect(payload.reply_markup.inline_keyboard[0][0]).toEqual({
+      text: '💬 ارتباط با پشتیبانی',
+      url: 'https://t.me/my_support_id',
+      style: 'primary',
+    });
+
+    const customPayload = buildSupportReplyPayload(
+      {
+        supportEnabled: true,
+        supportHandle: '@helpdesk',
+        supportMessageEn: 'Reach us anytime!',
+      },
+      'en',
+    );
+    expect(customPayload.text).toContain('Reach us anytime!');
+    expect(customPayload.text).toContain('@helpdesk');
+    expect(customPayload.reply_markup.inline_keyboard[0][0].url).toBe('https://t.me/helpdesk');
   });
 });
