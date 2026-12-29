@@ -23,9 +23,33 @@ import { detectMedia, uploadHandler } from './UploadHandler.js';
 
 const PAGE_SIZE = 10;
 const WIZARD_KV_TTL_SEC = 1800;
+const MENU_MSG_KV_TTL_SEC = 172800; // 48h (Telegram deleteMessage window)
 
 function wizardKey(botId, chatId) {
   return `wiz:${botId}:${chatId}`;
+}
+
+function menuMsgKey(botId, chatId) {
+  return `menu_msg:${botId}:${chatId}`;
+}
+
+export async function trackAndReplaceBotMenu({ botId, client, chatId, newMessageId }) {
+  if (!botId || !chatId || !newMessageId) return;
+  const key = menuMsgKey(botId, chatId);
+  const prevId = await kv.get(key).catch(() => null);
+  await kv.set(key, Number(newMessageId), { ttl: MENU_MSG_KV_TTL_SEC }).catch(() => {});
+  if (prevId && Number(prevId) !== Number(newMessageId)) {
+    try {
+      await client.deleteMessage({ chat_id: chatId, message_id: Number(prevId) });
+    } catch {
+      // Ignore if already deleted or older than Telegram's 48h window
+    }
+  }
+}
+
+export async function clearTrackedBotMenu(botId, chatId) {
+  if (!botId || !chatId) return;
+  await kv.delete(menuMsgKey(botId, chatId)).catch(() => {});
 }
 
 export class InBotAdminPanel {
@@ -37,7 +61,8 @@ export class InBotAdminPanel {
       .run();
   }
 
-  async _editOrSend(client, chatId, messageId, payload) {
+  async _editOrSend(client, chatId, messageId, payload, { botId = null, trackMenu = true } = {}) {
+    let resultMsgId = null;
     if (messageId) {
       try {
         await client.editMessageText({
@@ -45,13 +70,19 @@ export class InBotAdminPanel {
           message_id: messageId,
           ...payload,
         });
-        return messageId;
+        resultMsgId = messageId;
       } catch {
         // Fallback to sending a new message
       }
     }
-    const sent = await client.sendMessage({ chat_id: chatId, ...payload });
-    return sent?.message_id || null;
+    if (!resultMsgId) {
+      const sent = await client.sendMessage({ chat_id: chatId, ...payload });
+      resultMsgId = sent?.message_id || null;
+    }
+    if (botId && trackMenu && resultMsgId) {
+      await trackAndReplaceBotMenu({ botId, client, chatId, newMessageId: resultMsgId });
+    }
+    return resultMsgId;
   }
 
   // ---------------------------------------------------------------------------
@@ -94,10 +125,16 @@ export class InBotAdminPanel {
       kb.button(i18n.t('core:lang.switch_btn', {}, lang), 'lang:toggle').row();
     }
 
-    await this._editOrSend(client, chatId, messageId, {
-      ...msg,
-      reply_markup: kb.buildMarkup(),
-    });
+    await this._editOrSend(
+      client,
+      chatId,
+      messageId,
+      {
+        ...msg,
+        reply_markup: kb.buildMarkup(),
+      },
+      { botId: bot.botId },
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -280,10 +317,16 @@ export class InBotAdminPanel {
     }
 
     if (msg) {
-      await this._editOrSend(client, chatId, messageId, {
-        ...msg,
-        reply_markup: kb.buildMarkup(),
-      });
+      await this._editOrSend(
+        client,
+        chatId,
+        messageId,
+        {
+          ...msg,
+          reply_markup: kb.buildMarkup(),
+        },
+        { botId: bot.botId },
+      );
     }
   }
 
@@ -338,10 +381,17 @@ export class InBotAdminPanel {
       .button(i18n.t('uploader:panel.btn_home', {}, lang), 'adm:home')
       .row();
 
-    await this._editOrSend(client, chatId, messageId, {
-      ...msg,
-      reply_markup: kb.buildMarkup(),
-    });
+    await clearTrackedBotMenu(bot.botId, chatId);
+    await this._editOrSend(
+      client,
+      chatId,
+      messageId,
+      {
+        ...msg,
+        reply_markup: kb.buildMarkup(),
+      },
+      { trackMenu: false },
+    );
   }
 
   async handleWizardMedia({ bot, platformSettings, client, chatId, messages, lang }) {
@@ -554,10 +604,16 @@ export class InBotAdminPanel {
       ? i18n.t('uploader:panel.pack_detail_title', { id: item.id }, lang)
       : i18n.t('manager:files.detail_title', { id: item.id }, lang);
 
-    await this._editOrSend(client, chatId, messageId, {
-      ...richMessage().header(isPack ? '📦' : '📁', title).card(rows).build(),
-      reply_markup: kb.buildMarkup(),
-    });
+    await this._editOrSend(
+      client,
+      chatId,
+      messageId,
+      {
+        ...richMessage().header(isPack ? '📦' : '📁', title).card(rows).build(),
+        reply_markup: kb.buildMarkup(),
+      },
+      { botId: bot.botId },
+    );
   }
 
   // ---------------------------------------------------------------------------

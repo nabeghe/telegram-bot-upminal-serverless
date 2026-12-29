@@ -21,7 +21,7 @@ import { forceJoinService } from './ForceJoinService.js';
 import { fileDeliveryService } from './FileDeliveryService.js';
 import { relayHandler } from './RelayHandler.js';
 import { resolveBotAdminAccess, hasBotPerm } from '../core/auth/BotAdminPermissions.js';
-import { inBotAdminPanel } from './InBotAdminPanel.js';
+import { inBotAdminPanel, trackAndReplaceBotMenu } from './InBotAdminPanel.js';
 
 export class ManagedUpdateRouter {
   async processUpdates(bot, updates = [], platformSettings) {
@@ -337,7 +337,10 @@ export class ManagedUpdateRouter {
           .row()
           .buildMarkup();
       }
-      await client.sendMessage(welcomePayload);
+      const sent = await client.sendMessage(welcomePayload);
+      if (sent?.message_id) {
+        await trackAndReplaceBotMenu({ botId: bot.botId, client, chatId, newMessageId: sent.message_id });
+      }
       return;
     }
 
