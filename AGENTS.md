@@ -203,22 +203,25 @@ The platform manages the bot's webhook for you, derived from your deployed
 
 1. **Source & Build Pipeline (`src/` → `tgcloud/` & `dist/`)**:
    - All bot handlers, endpoints, tasks, core libraries, and locales are authored in `src/` and bundled/minified into `tgcloud/` by `scripts/build.js` (`esbuild`). The Admin Mini App lives in `src/webapp/` and builds to `dist/` via Vite.
-   - `tgcloud/schema.js` is the only hand-maintained file inside `tgcloud/`. Never manually edit generated files under `tgcloud/handlers/`, `tgcloud/endpoints/`, `tgcloud/tasks/`, or `dist/`.
+   - `tgcloud/schema.js` (20 tables, zero foreign keys) is the only hand-maintained file inside `tgcloud/`. Never manually edit generated files under `tgcloud/handlers/`, `tgcloud/endpoints/`, `tgcloud/tasks/`, or `dist/`.
    - Every generated module under `tgcloud/` must stay strictly under **1,048,576 bytes (1 MB)**; `scripts/build.js` enforces this automatically.
 2. **Environment Configuration (`.env`)**:
-   - `.env` (template in `.env.example`) holds `SUPERADMIN_ID`, `NAME` / `NAME_FA` / `NAME_EN`, optional `MINIAPP_URL`, and platform defaults. `scripts/build.js` injects them via `esbuild` `define`.
-3. **Android-like Activity Navigation & Rich UI**:
-   - Manager Bot screens extend `Activity` (`src/core/activity/Activity.js`), are registered in `src/activities/registerActivities.js`, and persist their back-stack & state in `user_sessions`.
-   - All Manager Bot responses must use `RichMessage` (`src/core/ui/RichMessage.js`) with HTML formatting, `<blockquote>` cards, and styled keyboards (`primary`, `success`, `danger`, `copy_text`, `web_app`, `request_managed_bot`).
+   - `.env` (template in `.env.example`) holds `SUPERADMIN_ID`, `FACTORY_RESET_PASSWORD`, `NAME` / `NAME_FA` / `NAME_EN`, optional `MINIAPP_URL`, and platform defaults. `scripts/build.js` injects them via `esbuild` `define`.
+3. **Android-like Activity Navigation, Rich UI & PV-Only Guard**:
+   - Manager Bot screens (14 Activities) extend `Activity` (`src/core/activity/Activity.js`), are registered in `src/activities/registerActivities.js`, and persist their back-stack & state in `user_sessions`.
+   - All Manager Bot responses must use `RichMessage` (`src/core/ui/RichMessage.js`) with HTML formatting, `<blockquote>` cards, and styled keyboards (`primary`, `success`, `danger`, `copy_text`, `web_app`, `request_managed_bot`, `request_users`).
+   - All message/callback handlers strictly enforce **PV-Only (`chat.type === 'private'`)** and cache-based rate limiting (`src/core/limits/RateLimiter.js`).
    - All user-facing strings live in modular bilingual locale files (`src/locales/{core,manager,uploader,admin}/{fa,en}.json`) with 100% key parity.
-4. **Managed Bots & Pure Serverless Adaptive Polling**:
+4. **Managed Bots, Uploader Engine & Serverless Tasks**:
    - Child bots are created via `KeyboardButtonRequestManagedBot`, handled in `src/handlers/managed_bot.js` & `src/handlers/message.js` (`managed_bot_created`), and provisioned via `api.getManagedBotToken`.
    - Child bots run on pure Telegram Serverless via `src/tasks/pollManagedBots.js` (atomic `kv` lease + per-bot lock + parallel batches + adaptive intervals + `pollerWatchdog` cron).
    - Optional Anti-Ban Relay Bots (`role = 'relay'`, `targetBotId`) run via `src/uploader/RelayHandler.js` and `BotRelayActivity`; Independent Vaults live in `user_vaults` (`MyVaultsActivity`) with 1-tap cross-bot attachment and file transfer (`transferFilesToBot`).
-   - Delivered files are auto-deleted via `tasks.enqueue('deleteMessages', ..., { delay })` with `cleanupDeletions` cron fallback.
+   - Supports single files (`f-<secret>`), multi-file Batch/Pack uploads (`b-<secret>`, `bot_batches`, `/batch`), per-bot sub-admins (`BotAdminsActivity` with `request_users` picker + `/myfiles`), optional auto-delete toggle (`deleteMessages` + `cleanupDeletions`), `protect_content` (default `false`), per-file `password`, `max_downloads`, and `expires_at`.
    - Global Platform Sponsor Force-Join (`global_force_join_channels`) defaults to `real_check` via the Manager Bot (`sdk.api.getChatMember`) with DB TTL caching (`global_force_join_members`) and admin cache flush controls; `soft_once` and `soft_cooldown` remain available for external links. Per-bot and global force-join channels support `applyOn` (`uploader` / `relay` / `both`).
-   - File security supports optional auto-delete toggle, `protect_content` (save/forward restriction, default `false`), and per-file `password` lock.
    - Free bot quota (`freeBotsPerUser`) + Telegram Stars (`XTR`) extra bot slots are handled via `src/handlers/pre_checkout_query.js`, `src/handlers/message.js` (`successful_payment`), and `star_payments`.
-5. **Documentation & Knowledge Sync**:
+   - Admin-Only background broadcasts run via `src/tasks/runBroadcast.js` (`broadcast_jobs`) targeting Manager Bot, a single Managed Bot, or all active Managed Bots.
+5. **Admin Mini App & Factory Reset**:
+   - `src/webapp/src/App.jsx` uses a Home Hub + accessible `<dialog>` Modal Drawer + Telegram `BackButton`, synced automatically with `chats.language_code`, Search & Pagination for Bots/Users, Live Jobs Monitor, Broadcast tab, and Root-SuperAdmin-only 3-step Factory Reset (`FACTORY_RESET_PASSWORD`).
+6. **Documentation & Knowledge Sync**:
    - Follow `.agents/rules/doc-sync-rules.md`: after any significant change, review and update `README.md`, this section of `AGENTS.md`, and `.agents/skills/*` / `.agents/rules/*`, then run `npm test && npm run build`.
 

@@ -1,20 +1,22 @@
 ---
 name: admin-miniapp
-description: Covers the React 19 + Tailwind CSS v4 Admin Mini App (src/webapp/) and its RBAC-protected endpoint (src/endpoints/admin.js).
+description: Covers the redesigned React 19 + Tailwind CSS v4 Admin Mini App (Home Hub + accessible <dialog> drawer) and its RBAC-protected endpoint (src/endpoints/admin.js).
 ---
 
 # Admin Mini App
 
-## Entry & Auth
+## Entry, Navigation & Auth
 - Manager Bot `/admin` command opens `AdminLaunchActivity` with a `web_app` button pointing to `MINIAPP_URL`.
-- Frontend calls `Telegram.WebApp.Serverless.call('admin', { action, payload })` via `src/webapp/src/api/client.js`.
+- Frontend (`src/webapp/src/App.jsx`) uses a **Home Hub** (4 KPI cards + 2-column section cards), a native accessible **`<dialog>` Modal Navigation Drawer** (Escape/backdrop dismiss, `aria-expanded`, `aria-current`), and Telegram's native `BackButton`.
+- Language automatically syncs with the user's saved `chats.language_code` via `bootstrap` and persists changes via `setLanguage`.
 - `src/endpoints/admin.js` verifies `ctx.initData.user` against `AdminManager` (root `SUPERADMIN_ID` + `platform_admins` RBAC).
 
-## Tabs
-1. **Dashboard**: Users, bots, files, downloads, active sponsors, pending deletions, poller heartbeat.
-2. **Live Jobs & Cache Monitor**: Live 5s auto-refresh of Poller, Watchdog, Auto-Delete worker heartbeats, scheduled deletions queue, Stars revenue, manual Run Cleanup / Wake Poller / Purge Done triggers, and 1-tap Force-Join cache clearing (`global` / `bot` / `all`).
-3. **Global Sponsor Force-Join**: CRUD for sponsor channels (`real_check` via Manager Bot `api.getChatMember` by default + `soft_once` / `soft_cooldown`, `applyOn: both|uploader|relay`, impression cap).
-4. **Managed Bots**: Inspect, suspend/unsuspend, or cascade-delete any user bot.
-5. **Users**: View Manager Bot users (`active`/`blocked`/`banned`), toggle ban, and grant extra bot slots (`+1`).
-6. **Admins (RBAC)**: Root admins grant/revoke granular permissions.
-7. **Settings**: Maintenance mode, `freeBotsPerUser`, `extraBotStarPrice`, `maxTotalBotsPerUser`, `globalForceJoinCacheTtl`, poller intervals, sponsor toggle & custom templates.
+## Sections
+1. **Main Menu (Home Hub)**: Live KPI overview + section cards.
+2. **Live Jobs & Cache Monitor**: 5s live auto-refresh of Poller, Watchdog, Auto-Delete worker heartbeats, scheduled deletions queue, Stars revenue, manual Run Cleanup / Wake Poller / Purge Done triggers, and 1-tap Force-Join cache clearing (`global` / `bot` / `all`).
+3. **Broadcast (Admin-Only)**: Target Manager Bot, a specific Managed Bot (dropdown with reachable user counts), or all active Managed Bots via `runBroadcast`, with live progress & cancel controls.
+4. **Global Sponsor Force-Join**: CRUD for sponsor channels (`real_check` via Manager Bot `api.getChatMember` by default + `soft_once` / `soft_cooldown`, `applyOn: both|uploader|relay`, impression cap).
+5. **Managed Bots**: Search & paginate all user bots (`role`, reachable users, files, downloads), suspend/unsuspend, or delete.
+6. **Users**: Search & paginate Manager Bot users (`active`/`blocked`/`banned`), toggle ban, and grant extra bot slots (`+1`).
+7. **Admins (RBAC)**: Root admins grant/revoke granular permissions.
+8. **Settings, Stars & Danger Zone**: Maintenance mode, `freeBotsPerUser`, `extraBotStarPrice`, `maxTotalBotsPerUser`, `globalForceJoinCacheTtl`, `rateLimitPerMinute`, poller intervals, custom sponsor prompts, and **Root-SuperAdmin-only 3-step Factory Reset** (`FACTORY_RESET_PASSWORD` + `RESET` phrase, wipes all 20 tables + KV).

@@ -5,8 +5,8 @@ description: Build, test, migrate, and deploy workflow for Upminal Serverless us
 
 # Build & Deploy Workflow
 
-1. Copy `.env.example` to `.env` and set `SUPERADMIN_ID` (and optional `NAME_FA`, `NAME_EN`, `MINIAPP_URL`).
-2. Run unit/integration tests:
+1. Copy `.env.example` to `.env` and set `SUPERADMIN_ID` and `FACTORY_RESET_PASSWORD` (plus optional `NAME_FA`, `NAME_EN`, `MINIAPP_URL`).
+2. Run unit/integration tests (9 suites, 23 tests):
    ```bash
    npm test
    ```
@@ -21,9 +21,10 @@ description: Build, test, migrate, and deploy workflow for Upminal Serverless us
    ```
 5. Apply database migrations whenever `tgcloud/schema.js` changes:
    ```bash
-   npm run migrate
+   npx tgcloud migrate --yes
    ```
-6. Inspect live task queues and schedules:
+6. Inspect live webhook & task queues:
    ```bash
+   npx tgcloud webhook
    npm run tasks
    ```

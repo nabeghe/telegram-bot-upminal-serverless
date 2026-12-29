@@ -1,24 +1,27 @@
 ---
 name: managed-bots-uploader
-description: Explains how Managed Bots are provisioned, polled in Telegram Serverless, and run the multi-vault Uploader Engine with Global Sponsor Force-Join and background auto-delete.
+description: Explains how Managed Bots are provisioned, polled in Telegram Serverless, and run the multi-vault Uploader Engine with Relay Bots, Independent Vaults, Batch Uploads, Link Limits, Sub-Admins, Real Sponsor Force-Join, and background tasks.
 ---
 
 # Managed Bots & Uploader Engine
 
-## Provisioning Flow
-1. User taps the `request_managed_bot` ReplyKeyboard button in `CreateBotActivity`.
+## Provisioning & Stars Quota
+1. User taps `request_managed_bot` in `CreateBotActivity` (subject to `getUserBotQuota`: `freeBotsPerUser + extraBotSlots`, with native Telegram Stars `XTR` invoices via `pre_checkout_query.js` + `successful_payment`).
 2. Telegram delivers `managed_bot` (`src/handlers/managed_bot.js`) and `message.managed_bot_created` (`src/handlers/message.js`).
-3. `provisionManagedBot()` calls `api.getManagedBotToken({ user_id })`, stores the bot in `managed_bots`, clears its webhook (`deleteWebhook`), sets default commands, and enqueues `pollManagedBots`.
+3. `provisionManagedBot()` deduplicates via `kv.add('provision:<botId>')`, calls `api.getManagedBotToken({ user_id })`, applies pending `relay` role if set, clears webhook (`deleteWebhook`), sets commands, and wakes `pollManagedBots`.
 
-## Adaptive Serverless Polling
-- `src/tasks/pollManagedBots.js` acquires an atomic `kv` lease (`poller:lease`), polls due active bots via `fetch('https://api.telegram.org/bot<TOKEN>/getUpdates')` in parallel (sharding batches >8 bots), adapts poll intervals for active vs. idle bots, and self-enqueues.
-- `src/tasks/pollerWatchdog.js` runs every minute (`* * * * *`) to restart the chain if `poller:heartbeat` becomes stale.
+## Adaptive Serverless Polling & Background Tasks
+- `src/tasks/pollManagedBots.js`: Atomic `kv` master lease (`poller:lease`) + per-bot lock (`poller:bot:<botId>`) + parallel batches/shards + adaptive active/idle intervals + `poller:heartbeat`.
+- `src/tasks/pollerWatchdog.js`: Cron (`* * * * *`) safety net writing `watchdog:heartbeat`.
+- `src/tasks/deleteMessages.js` + `src/tasks/cleanupDeletions.js` (`*/5 * * * *`): Auto-delete delivered files & notices, writing `deletions:heartbeat`.
+- `src/tasks/runBroadcast.js`: Admin-Only background broadcast worker (`broadcast_jobs`) supporting `manager`, `single_bot`, and `all_bots` with 429 retry and 403 auto-block.
 
 ## Uploader Engine (`src/uploader/`)
-- `UploadHandler.js`: Replicates media (`document`, `video`, `photo`, `audio`, `voice`, `animation`, `video_note`, `sticker`) to all active `bot_vault_channels`, generates `f-<secret>` (using linked Relay Bot username when active), and replies with a `copy_text` button. When no vault is configured, attaches a direct `https://t.me/<manager>?start=vaults_<botId>` button.
-- `RelayHandler.js`: Lightweight anti-ban redirector for `role === 'relay'` bots; redirects `/start <payload>` to the active `targetBotId` Uploader Bot without sending media.
-- Independent Vaults (`user_vaults`) & File Transfer: Vaults are owned by `ownerUserId` and survive bot deletion; `deleteManagedBotCascade(botId, { preserveFiles: true })` archives files (`botId = 0`) so a replacement bot sharing the same vault can adopt them in one tap via `transferFilesToBot()`.
+- `UploadHandler.js`: Replicates media to all active `bot_vault_channels`, supports single (`f-<secret>`) and multi-file Batch (`b-<secret>`, `bot_batches`) uploads, uses linked Relay Bot username via `resolvePublicBotUsername()`, and attaches a direct `https://t.me/<manager>?start=vaults_<botId>` button when no vault is configured.
+- `RelayHandler.js`: Lightweight PV-only anti-ban redirector (`role === 'relay'`) supporting Force-Join (`applyOn: 'relay' | 'both'`) and `verify:<secret>` callbacks.
 - `ForceJoinService.js`:
-  - **Global Sponsor Force-Join**: Supports `soft_once` (optimized one-time prompt without `getChatMember` for channels where child bots are not admins), `soft_cooldown`, and `real_check`.
-  - **Per-Bot Force-Join**: Cached `getChatMember` checks (`forceJoinCacheTtl`) with `permanent` and `quota` modes.
-- `FileDeliveryService.js`: Delivers via `copyMessage` with failover, promotes working fallback copies to `sort_order = 0`, alerts owners on total failure, and enqueues `src/tasks/deleteMessages.js` with `{ delay: deleteAfterSeconds }`.
+  - **Global Sponsor Force-Join**: Defaults to `real_check` via Manager Bot (`sdk.api.getChatMember`) with DB TTL caching (`global_force_join_members`); supports optional `soft_once` / `soft_cooldown` and `applyOn`.
+  - **Per-Bot Force-Join**: Cached `getChatMember` checks (`permanent` / `quota`) with `applyOn` (`uploader` / `relay` / `both`).
+- `FileDeliveryService.js`: Failover + fallback promotion (`sort_order = 0`), `protect_content` (bot default + file override, default `false`), `max_downloads`, `expires_at`, batch delivery (`deliverBatch`), and auto-delete enqueue.
+- `ManagedUpdateRouter.js`: PV-only router with `RateLimiter`, per-file password verification (`pwd:<secret>`), `/batch`, `/myfiles`, and independent in-bot language toggle (`lang:toggle`).
+- Independent Vaults (`user_vaults`) & Sub-Admins (`bot_admins` via `request_users` picker): Survive bot deletion; safe archive-delete preserves files for 1-tap `transferFilesToBot()`.
