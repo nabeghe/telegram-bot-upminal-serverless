@@ -2,10 +2,18 @@ import { db, kv, tasks, EndpointError } from 'sdk';
 import { eq, and, desc, asc, sql } from 'sdk/db';
 import {
   chats,
+  userSessions,
   botChats,
+  botAdmins,
+  userVaults,
+  botVaultChannels,
   platformAdmins,
+  platformSettings,
   managedBots,
   botFiles,
+  botBatches,
+  botFileVaultMessages,
+  botForceJoinChannels,
   botForceJoinMembers,
   globalForceJoinChannels,
   globalForceJoinMembers,
@@ -17,6 +25,17 @@ import {
 import { adminManager, ALL_ADMIN_PERMISSIONS } from '../core/auth/AdminManager.js';
 import { platformSettingsService } from '../core/settings/PlatformSettings.js';
 import { deleteManagedBotCascade } from '../services/ManagedBotService.js';
+
+function timingSafeEqualStr(a, b) {
+  const sa = String(a || '');
+  const sb = String(b || '');
+  if (sa.length === 0 || sa.length !== sb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < sa.length; i++) {
+    diff |= sa.charCodeAt(i) ^ sb.charCodeAt(i);
+  }
+  return diff === 0;
+}
 
 async function requirePerm(userId, perm) {
   const ok = await adminManager.hasPermission(userId, perm);
@@ -553,6 +572,64 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
       await requirePerm(callerId, 'settings.manage');
       const updated = await platformSettingsService.setMany(payload);
       return { settings: updated };
+    }
+
+    case 'factoryReset': {
+      if (!profile.isSuperAdmin) {
+        throw new EndpointError('Only root superadmins can perform a Factory Reset', { code: 'FORBIDDEN' });
+      }
+      const configuredPassword = String(process.env.FACTORY_RESET_PASSWORD || '').trim();
+      if (!configuredPassword) {
+        throw new EndpointError('FACTORY_RESET_PASSWORD is not configured in .env', { code: 'NOT_CONFIGURED' });
+      }
+      if (String(payload.confirmPhrase || '').trim().toUpperCase() !== 'RESET') {
+        throw new EndpointError('Confirmation phrase must be RESET', { code: 'INVALID_CONFIRMATION' });
+      }
+      if (!timingSafeEqualStr(payload.password, configuredPassword)) {
+        throw new EndpointError('Invalid Factory Reset password', { code: 'INVALID_PASSWORD' });
+      }
+
+      const tablesToWipe = [
+        scheduledDeletions,
+        broadcastJobs,
+        globalForceJoinMembers,
+        globalForceJoinLogs,
+        globalForceJoinChannels,
+        botForceJoinMembers,
+        botForceJoinChannels,
+        botFileVaultMessages,
+        botBatches,
+        botFiles,
+        botVaultChannels,
+        userVaults,
+        botAdmins,
+        botChats,
+        managedBots,
+        starPayments,
+        userSessions,
+        platformSettings,
+        platformAdmins,
+        chats,
+      ];
+
+      for (const tbl of tablesToWipe) {
+        await db.delete(tbl).run();
+      }
+
+      for (const key of [
+        'poller:lease',
+        'poller:heartbeat',
+        'poller:next_tick',
+        'watchdog:heartbeat',
+        'deletions:heartbeat',
+        'manager:username',
+      ]) {
+        try {
+          await kv.delete(key);
+        } catch {}
+      }
+
+      return { ok: true, wipedTables: tablesToWipe.length };
     }
 
     default:

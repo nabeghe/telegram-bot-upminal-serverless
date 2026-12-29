@@ -23,6 +23,7 @@ import {
   ChevronLeft,
   ChevronRight,
   XCircle,
+  AlertTriangle,
 } from 'lucide-react';
 import { callAdminApi } from './api/client.js';
 
@@ -148,6 +149,18 @@ const LABELS = {
       sponsorMsgEn: 'متن سفارشی جوین سراسری (انگلیسی)',
       save: 'ذخیره تنظیمات',
       saved: 'تنظیمات ذخیره شد',
+      dangerZone: 'منطقه خطر — ریست بزرگ پلتفرم (Factory Reset)',
+      dangerDesc: 'این عملیات غیرقابل بازگشت است و کل دیتابیس (تمامی ربات‌ها، فایل‌ها، پکیج‌ها، مخازن، کاربران، جوین‌های اجباری، پرداخت‌ها، ادمین‌ها و تنظیمات) را پاک کرده و پلتفرم را از صفر شروع می‌کند.',
+      startReset: 'شروع ریست بزرگ (Factory Reset)',
+      step1Warn: 'تأیید مرحله ۱ از ۳: آیا مطمئن هستید که می‌خواهید کل داده‌های پلتفرم را برای همیشه پاک کنید؟',
+      continueBtn: 'بله، ادامه به مرحله بعد',
+      phrasePh: 'عبارت RESET را دقیقاً تایپ کنید',
+      passPh: 'رمز عبور ریست بزرگ (تنظیم‌شده در .env)',
+      step2Btn: 'تأیید مرحله ۲ و رفتن به تأیید نهایی',
+      step3Warn: 'تأیید نهایی (مرحله ۳ از ۳): پس از زدن دکمه قرمز زیر، هیچ راه بازگشتی وجود ندارد!',
+      executeReset: 'اجرای قطعی ریست بزرگ از صفر',
+      cancelBtn: 'انصراف',
+      resetDone: 'ریست بزرگ با موفقیت انجام شد. پلتفرم از صفر آماده است.',
     },
   },
   en: {
@@ -271,6 +284,18 @@ const LABELS = {
       sponsorMsgEn: 'Custom Sponsor Prompt (EN)',
       save: 'Save Settings',
       saved: 'Settings saved',
+      dangerZone: 'Danger Zone — Factory Reset (Big Reset)',
+      dangerDesc: 'Irreversible action: permanently wipes all database tables (all bots, files, batches, vaults, users, force-joins, payments, sub-admins, and settings) and resets the platform to zero.',
+      startReset: 'Start Factory Reset',
+      step1Warn: 'Confirmation 1 of 3: Are you sure you want to permanently wipe ALL platform data?',
+      continueBtn: 'Yes, Continue',
+      phrasePh: 'Type RESET exactly',
+      passPh: 'Factory Reset Password (from .env)',
+      step2Btn: 'Continue to Final Confirmation',
+      step3Warn: 'Final Confirmation (3 of 3): Pressing the red button below immediately erases everything!',
+      executeReset: 'Execute Factory Reset Now',
+      cancelBtn: 'Cancel',
+      resetDone: 'Factory Reset complete. Platform is now clean from zero.',
     },
   },
 };
@@ -294,6 +319,8 @@ export default function App() {
   const [usersMeta, setUsersMeta] = useState({ total: 0, page: 0, q: '' });
   const [broadcastData, setBroadcastData] = useState({ managerReachable: 0, allBotsReachableTotal: 0, bots: [], jobs: [] });
   const [broadcastForm, setBroadcastForm] = useState({ targetType: 'manager', targetBotId: '', text: '' });
+  const [resetStep, setResetStep] = useState(0); // 0=idle, 1=warn, 2=credentials, 3=final confirm
+  const [resetForm, setResetForm] = useState({ confirmPhrase: '', password: '' });
   const [adminsData, setAdminsData] = useState({ rootAdmins: [], items: [], allPermissions: [] });
 
   const [sponsorForm, setSponsorForm] = useState({
@@ -547,6 +574,19 @@ export default function App() {
       const res = await callAdminApi('updateSettings', settings);
       setSettings(res.settings || settings);
       notify(t.settings.saved);
+    } catch (err) {
+      notify(err.message);
+    }
+  };
+
+  const handleFactoryReset = async () => {
+    try {
+      await callAdminApi('factoryReset', resetForm);
+      setResetStep(0);
+      setResetForm({ confirmPhrase: '', password: '' });
+      notify(t.settings.resetDone);
+      await loadBootstrap();
+      setTab('dashboard');
     } catch (err) {
       notify(err.message);
     }
@@ -1185,6 +1225,7 @@ export default function App() {
 
         {/* Settings */}
         {tab === 'settings' && (
+          <div className="space-y-4">
           <form onSubmit={handleSaveSettings} className="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3">
             <h2 className="font-bold text-sm">{t.settings.title}</h2>
             {[
@@ -1251,6 +1292,112 @@ export default function App() {
               {t.settings.save}
             </button>
           </form>
+
+          {admin?.isSuperAdmin && (
+            <div className="rounded-2xl bg-red-950/30 border border-red-900/60 p-4 space-y-3">
+              <div className="flex items-center gap-2 text-red-400 font-bold text-sm">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{t.settings.dangerZone}</span>
+              </div>
+              <p className="text-xs text-red-200/80 leading-relaxed">{t.settings.dangerDesc}</p>
+
+              {resetStep === 0 && (
+                <button
+                  type="button"
+                  onClick={() => setResetStep(1)}
+                  className="w-full py-2.5 rounded-xl bg-red-600/20 hover:bg-red-600/30 border border-red-700/60 text-red-300 text-sm font-semibold"
+                >
+                  {t.settings.startReset}
+                </button>
+              )}
+
+              {resetStep === 1 && (
+                <div className="space-y-2.5 rounded-xl bg-slate-950/70 p-3 border border-red-800/60">
+                  <div className="text-xs text-red-300 font-medium">{t.settings.step1Warn}</div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setResetStep(2)}
+                      className="flex-1 py-2 rounded-xl bg-red-600 text-white text-xs font-semibold"
+                    >
+                      {t.settings.continueBtn}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setResetStep(0)}
+                      className="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs"
+                    >
+                      {t.settings.cancelBtn}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {resetStep === 2 && (
+                <div className="space-y-2.5 rounded-xl bg-slate-950/70 p-3 border border-red-800/60">
+                  <input
+                    className="w-full rounded-xl bg-slate-900 border border-red-800/60 px-3 py-2 text-sm font-mono"
+                    placeholder={t.settings.phrasePh}
+                    value={resetForm.confirmPhrase}
+                    onChange={(e) => setResetForm({ ...resetForm, confirmPhrase: e.target.value })}
+                  />
+                  <input
+                    type="password"
+                    className="w-full rounded-xl bg-slate-900 border border-red-800/60 px-3 py-2 text-sm font-mono"
+                    placeholder={t.settings.passPh}
+                    value={resetForm.password}
+                    onChange={(e) => setResetForm({ ...resetForm, password: e.target.value })}
+                  />
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={resetForm.confirmPhrase.trim().toUpperCase() !== 'RESET' || !resetForm.password}
+                      onClick={() => setResetStep(3)}
+                      className="flex-1 py-2 rounded-xl bg-red-600 disabled:opacity-40 text-white text-xs font-semibold"
+                    >
+                      {t.settings.step2Btn}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setResetStep(0);
+                        setResetForm({ confirmPhrase: '', password: '' });
+                      }}
+                      className="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs"
+                    >
+                      {t.settings.cancelBtn}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {resetStep === 3 && (
+                <div className="space-y-2.5 rounded-xl bg-red-950/80 p-3 border border-red-600">
+                  <div className="text-xs text-red-200 font-bold">{t.settings.step3Warn}</div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={handleFactoryReset}
+                      className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold"
+                    >
+                      {t.settings.executeReset}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setResetStep(0);
+                        setResetForm({ confirmPhrase: '', password: '' });
+                      }}
+                      className="px-4 py-2.5 rounded-xl bg-slate-800 text-slate-300 text-xs"
+                    >
+                      {t.settings.cancelBtn}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          </div>
         )}
       </main>
 
