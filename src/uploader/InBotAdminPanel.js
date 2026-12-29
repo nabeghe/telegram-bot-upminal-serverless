@@ -19,7 +19,9 @@ import {
   extractSecretOrId,
 } from '../core/auth/BotAdminPermissions.js';
 import { deleteFileCascade, getManagedBotStats, resolvePublicBotUsername } from '../services/ManagedBotService.js';
+import { rateLimiter } from '../core/limits/RateLimiter.js';
 import { detectMedia, uploadHandler } from './UploadHandler.js';
+import { fileDeliveryService } from './FileDeliveryService.js';
 
 const PAGE_SIZE = 10;
 const WIZARD_KV_TTL_SEC = 1800;
@@ -571,7 +573,11 @@ export class InBotAdminPanel {
 
     const pfx = isPack ? 'adm:pack' : 'adm:file';
     const kb = inlineKeyboard()
-      .url(i18n.t('manager:files.btn_open_link', {}, lang), link, { style: 'success' })
+      .button(
+        i18n.t(isPack ? 'manager:files.btn_preview_pack' : 'manager:files.btn_preview', {}, lang),
+        `${pfx}:view:${item.id}`,
+        { style: 'success' },
+      )
       .row()
       .copy(i18n.t('uploader:btn_copy_link', {}, lang), link, { style: 'primary' })
       .row();
@@ -991,6 +997,28 @@ export class InBotAdminPanel {
       if (action === 'open') {
         await this._renderItemDetail({ bot, client, chatId, kind, itemId: Number(parts[3]), access, lang, messageId });
         await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
+        return true;
+      }
+
+      if (action === 'view') {
+        const rl = await rateLimiter.check(`preview:${bot.botId}`, callbackQuery.from.id, 10);
+        if (!rl.allowed) {
+          await client.answerCallbackQuery({
+            callback_query_id: callbackQuery.id,
+            text: i18n.t('core:errors.rate_limited', {}, lang),
+            show_alert: true,
+          });
+          return true;
+        }
+        const itemId = Number(parts[3]);
+        const res = isPack
+          ? await fileDeliveryService.deliverBatchPreview({ bot, client, chatId, batchId: itemId })
+          : await fileDeliveryService.deliverPreview({ bot, client, chatId, fileId: itemId });
+        await client.answerCallbackQuery({
+          callback_query_id: callbackQuery.id,
+          text: res.delivered ? '✅' : i18n.t('manager:files.preview_unavailable', {}, lang),
+          show_alert: !res.delivered,
+        });
         return true;
       }
 

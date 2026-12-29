@@ -5,6 +5,9 @@ import { Activity } from '../core/activity/Activity.js';
 import { i18n } from '../core/i18n/I18n.js';
 import { richMessage, inlineKeyboard } from '../core/ui/RichMessage.js';
 import { deleteFileCascade, resolvePublicBotUsername } from '../services/ManagedBotService.js';
+import { BotApiClient } from '../core/telegram/BotApiClient.js';
+import { rateLimiter } from '../core/limits/RateLimiter.js';
+import { fileDeliveryService } from '../uploader/FileDeliveryService.js';
 
 const PAGE_SIZE = 6;
 
@@ -126,7 +129,7 @@ export class BotFilesActivity extends Activity {
           .build();
 
         const kb = inlineKeyboard()
-          .url(i18n.t('manager:files.btn_open_link', {}, lang), link, { style: 'success' })
+          .button(i18n.t('manager:files.btn_preview', {}, lang), 'file:view', { style: 'success' })
           .row()
           .copy(i18n.t('manager:files.btn_copy_link', {}, lang), link, { style: 'primary' })
           .row()
@@ -217,6 +220,32 @@ export class BotFilesActivity extends Activity {
     if (data === 'file:list') {
       await ctx.navigation.updateState(ctx.chatId, { fileId: null, step: null });
       await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
+    if (data === 'file:view' && this.state.fileId) {
+      const rl = await rateLimiter.check(`preview:${bot.botId}`, ctx.userId, 10);
+      if (!rl.allowed) {
+        await api.answerCallbackQuery({
+          callback_query_id: callbackQuery.id,
+          text: i18n.t('core:errors.rate_limited', {}, lang),
+          show_alert: true,
+        });
+        return true;
+      }
+      const client = new BotApiClient(bot.token);
+      const res = await fileDeliveryService.deliverPreview({
+        bot,
+        client,
+        chatId: ctx.userId,
+        fileId: Number(this.state.fileId),
+      });
+      await api.answerCallbackQuery({
+        callback_query_id: callbackQuery.id,
+        text: res.delivered
+          ? i18n.t('manager:files.preview_sent_bot', { username: bot.username }, lang)
+          : i18n.t('manager:files.preview_unavailable', {}, lang),
+        show_alert: true,
+      });
       return true;
     }
     if (data === 'file:toggle' && this.state.fileId) {

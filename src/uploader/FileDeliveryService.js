@@ -369,6 +369,69 @@ export class FileDeliveryService {
 
     return { delivered: true, batchId: batch.id, count: sentMessageIds.length };
   }
+
+  /**
+   * Sends a free admin preview of a single file (no auto-delete, no protect_content,
+   * no force-join/password/limit checks, and does not increment downloadCount).
+   */
+  async deliverPreview({ bot, client, chatId, fileId }) {
+    const file = await db.select().from(botFiles).where(eq(botFiles.id, Number(fileId))).get();
+    if (!file || Number(file.botId) !== Number(bot.botId)) {
+      return { delivered: false, reason: 'NOT_FOUND' };
+    }
+
+    const copies = await db
+      .select()
+      .from(botFileVaultMessages)
+      .where(eq(botFileVaultMessages.fileId, file.id))
+      .orderBy(desc(botFileVaultMessages.isHealthy), asc(botFileVaultMessages.sortOrder), asc(botFileVaultMessages.id))
+      .all();
+
+    for (const copy of copies) {
+      try {
+        const copyParams = {
+          chat_id: chatId,
+          from_chat_id: copy.vaultChatId,
+          message_id: copy.messageId,
+        };
+        if (file.caption !== null && file.caption !== undefined) {
+          copyParams.caption = file.caption;
+          copyParams.parse_mode = 'HTML';
+        }
+        const res = await client.copyMessage(copyParams);
+        if (res?.message_id) {
+          return { delivered: true, fileId: file.id, messageId: res.message_id };
+        }
+      } catch {
+        // Try next copy
+      }
+    }
+
+    return { delivered: false, reason: 'UNAVAILABLE' };
+  }
+
+  /**
+   * Sends a free admin preview of all files inside a batch/pack (no auto-delete, no limits).
+   */
+  async deliverBatchPreview({ bot, client, chatId, batchId }) {
+    const batch = await db.select().from(botBatches).where(eq(botBatches.id, Number(batchId))).get();
+    if (!batch || Number(batch.botId) !== Number(bot.botId)) {
+      return { delivered: false, reason: 'NOT_FOUND' };
+    }
+
+    const fileIds = Array.isArray(batch.fileIds) ? batch.fileIds : [];
+    if (fileIds.length === 0) return { delivered: false, reason: 'EMPTY' };
+
+    let sentCount = 0;
+    for (const fid of fileIds) {
+      const res = await this.deliverPreview({ bot, client, chatId, fileId: fid });
+      if (res.delivered) sentCount++;
+    }
+
+    return sentCount > 0
+      ? { delivered: true, batchId: batch.id, count: sentCount }
+      : { delivered: false, reason: 'UNAVAILABLE' };
+  }
 }
 
 export const fileDeliveryService = new FileDeliveryService();
