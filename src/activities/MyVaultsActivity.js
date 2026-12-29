@@ -5,6 +5,8 @@ import { Activity } from '../core/activity/Activity.js';
 import { i18n } from '../core/i18n/I18n.js';
 import { richMessage, inlineKeyboard } from '../core/ui/RichMessage.js';
 
+const PAGE_SIZE = 10;
+
 export class MyVaultsActivity extends Activity {
   constructor() {
     super('my_vaults', { showDefaultNav: true });
@@ -13,12 +15,13 @@ export class MyVaultsActivity extends Activity {
   async render(ctx) {
     const lang = ctx.lang || 'fa';
     const uid = Number(ctx.userId);
+    const page = Math.max(0, Number(this.state.page || 0));
 
     const vaults = await db
       .select()
       .from(userVaults)
       .where(eq(userVaults.ownerUserId, uid))
-      .orderBy(desc(userVaults.createdAt))
+      .orderBy(desc(userVaults.createdAt), desc(userVaults.id))
       .all();
 
     const msgBuilder = richMessage()
@@ -30,6 +33,19 @@ export class MyVaultsActivity extends Activity {
     if (vaults.length === 0) {
       msgBuilder.text(i18n.t('manager:my_vaults.empty', {}, lang));
     } else {
+      const totalPages = Math.max(1, Math.ceil(vaults.length / PAGE_SIZE));
+      const safePage = Math.min(page, totalPages - 1);
+      const offset = safePage * PAGE_SIZE;
+      const slice = vaults.slice(offset, offset + PAGE_SIZE);
+
+      msgBuilder.text(
+        i18n.t(
+          'manager:my_vaults.list_summary',
+          { total: vaults.length, page: safePage + 1, total_pages: totalPages },
+          lang,
+        ),
+      );
+
       const ownedBots = await db
         .select()
         .from(managedBots)
@@ -37,7 +53,8 @@ export class MyVaultsActivity extends Activity {
         .all();
       const botMap = new Map(ownedBots.map((b) => [Number(b.botId), b.username]));
 
-      for (const v of vaults) {
+      for (let i = 0; i < slice.length; i += 1) {
+        const v = slice[i];
         const links = await db
           .select()
           .from(botVaultChannels)
@@ -48,10 +65,17 @@ export class MyVaultsActivity extends Activity {
           .filter(Boolean)
           .map((u) => `@${u}`);
 
-        const label = `🗄 ${v.title || v.chatId} (${linkedNames.length})`;
+        const label = `${offset + i + 1}. 🗄 ${v.title || v.chatId} (${linkedNames.length})`;
         kb.button(label, `mv:info:${v.id}`)
           .button('🗑', `mv:del:${v.id}`, { style: 'danger' })
           .row();
+      }
+
+      if (totalPages > 1) {
+        if (safePage > 0) kb.button(i18n.t('core:nav.prev', {}, lang), `mv:page:${safePage - 1}`);
+        kb.button(`📄 ${safePage + 1}/${totalPages}`, 'mv:noop');
+        if (safePage < totalPages - 1) kb.button(i18n.t('core:nav.next', {}, lang), `mv:page:${safePage + 1}`);
+        kb.row();
       }
     }
 
@@ -62,6 +86,18 @@ export class MyVaultsActivity extends Activity {
     const lang = ctx.lang || 'fa';
     const data = callbackQuery.data || '';
     const uid = Number(ctx.userId);
+
+    if (data === 'mv:noop') {
+      await api.answerCallbackQuery({ callback_query_id: callbackQuery.id });
+      return true;
+    }
+
+    if (data.startsWith('mv:page:')) {
+      const page = Math.max(0, Number(data.split(':')[2] || 0));
+      await ctx.navigation.updateState(ctx.chatId, { page });
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
 
     if (data.startsWith('mv:info:')) {
       const id = Number(data.split(':')[2]);

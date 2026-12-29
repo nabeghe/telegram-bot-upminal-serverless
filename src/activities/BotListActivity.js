@@ -1,11 +1,11 @@
-import { db } from 'sdk';
+import { db, api } from 'sdk';
 import { eq, desc } from 'sdk/db';
 import { managedBots } from '../../tgcloud/schema.js';
 import { Activity } from '../core/activity/Activity.js';
 import { i18n } from '../core/i18n/I18n.js';
 import { richMessage, inlineKeyboard } from '../core/ui/RichMessage.js';
 
-const PAGE_SIZE = 6;
+const PAGE_SIZE = 10;
 
 export class BotListActivity extends Activity {
   constructor() {
@@ -20,7 +20,7 @@ export class BotListActivity extends Activity {
       .select()
       .from(managedBots)
       .where(eq(managedBots.ownerUserId, Number(ctx.userId)))
-      .orderBy(desc(managedBots.createdAt))
+      .orderBy(desc(managedBots.createdAt), desc(managedBots.id))
       .all();
 
     const msgBuilder = richMessage().header('🤖', i18n.t('manager:bots.title', {}, lang));
@@ -34,19 +34,29 @@ export class BotListActivity extends Activity {
 
     const totalPages = Math.max(1, Math.ceil(allBots.length / PAGE_SIZE));
     const safePage = Math.min(page, totalPages - 1);
-    const slice = allBots.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);
+    const offset = safePage * PAGE_SIZE;
+    const slice = allBots.slice(offset, offset + PAGE_SIZE);
 
-    for (const bot of slice) {
+    msgBuilder.text(
+      i18n.t(
+        'manager:bots.list_summary',
+        { total: allBots.length, page: safePage + 1, total_pages: totalPages },
+        lang,
+      ),
+    );
+
+    slice.forEach((bot, idx) => {
       const statusLabel = i18n.t(`core:status.${bot.status || 'active'}`, {}, lang);
-      kb.button(
-        i18n.t('manager:bots.item_line', { username: bot.username, status: statusLabel }, lang),
-        `botlist:open:${bot.botId}`,
-        { style: bot.status === 'active' ? 'primary' : undefined },
-      ).row();
-    }
+      const roleIcon = bot.role === 'relay' ? '🔀' : '📦';
+      const label = `${offset + idx + 1}. ${roleIcon} ${i18n.t('manager:bots.item_line', { username: bot.username, status: statusLabel }, lang)}`;
+      kb.button(label, `botlist:open:${bot.botId}`, {
+        style: bot.status === 'active' ? 'primary' : undefined,
+      }).row();
+    });
 
     if (totalPages > 1) {
       if (safePage > 0) kb.button(i18n.t('core:nav.prev', {}, lang), `botlist:page:${safePage - 1}`);
+      kb.button(`📄 ${safePage + 1}/${totalPages}`, 'botlist:noop');
       if (safePage < totalPages - 1) kb.button(i18n.t('core:nav.next', {}, lang), `botlist:page:${safePage + 1}`);
       kb.row();
     }
@@ -58,12 +68,16 @@ export class BotListActivity extends Activity {
 
   async onCallback(callbackQuery, ctx) {
     const data = callbackQuery.data || '';
+    if (data === 'botlist:noop') {
+      await api.answerCallbackQuery({ callback_query_id: callbackQuery.id });
+      return true;
+    }
     if (data === 'botlist:create') {
       await ctx.navigation.navigate(ctx.chatId, 'create_bot', {}, ctx);
       return true;
     }
     if (data.startsWith('botlist:page:')) {
-      const page = Number(data.split(':')[2] || 0);
+      const page = Math.max(0, Number(data.split(':')[2] || 0));
       await ctx.navigation.updateState(ctx.chatId, { page });
       await ctx.navigation.rerender(ctx.chatId, ctx);
       return true;

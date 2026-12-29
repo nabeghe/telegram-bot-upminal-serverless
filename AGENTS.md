@@ -222,6 +222,6 @@ The platform manages the bot's webhook for you, derived from your deployed
    - Admin-Only background broadcasts run via `src/tasks/runBroadcast.js` (`broadcast_jobs`) targeting Manager Bot, a single Managed Bot, or all active Managed Bots.
 5. **Admin Mini App & Factory Reset**:
    - `src/webapp/src/App.jsx` uses a Home Hub + accessible `<dialog>` Modal Drawer + Telegram `BackButton`, synced automatically with `chats.language_code`, Search & Pagination for Bots/Users, Live Jobs Monitor, Broadcast tab, and Root-SuperAdmin-only 3-step Factory Reset (`FACTORY_RESET_PASSWORD`).
-6. **Documentation & Knowledge Sync**:
-   - Follow `.agents/rules/doc-sync-rules.md`: after any significant change, review and update `README.md`, this section of `AGENTS.md`, and `.agents/skills/*` / `.agents/rules/*`, then run `npm test && npm run build`.
+6. **Documentation, In-Bot Guide & Knowledge Sync**:
+   - Follow `.agents/rules/doc-sync-rules.md` and `.agents/rules/help-guide-sync.md`: after any significant or user-facing change, review and update the sectioned in-bot Help Guide (`src/activities/HelpActivity.js` + `src/locales/manager/{fa,en}.json`), `README.md`, this section of `AGENTS.md`, and `.agents/skills/*` / `.agents/rules/*`, then run `npm test && npm run build`.
 

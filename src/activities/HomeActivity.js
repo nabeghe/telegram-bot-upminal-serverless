@@ -34,8 +34,8 @@ export class HomeActivity extends Activity {
     const kb = inlineKeyboard()
       .button(i18n.t('manager:home.btn_create', {}, lang), 'home:create', { style: 'primary' })
       .row()
-      .button(i18n.t('manager:home.btn_my_bots', { count: stats.botsCount }, lang), 'home:bots')
       .button(i18n.t('manager:home.btn_my_vaults', { count: vaultsCount }, lang), 'home:vaults')
+      .button(i18n.t('manager:home.btn_my_bots', { count: stats.botsCount }, lang), 'home:bots')
       .row()
       .button(i18n.t('manager:home.btn_help', {}, lang), 'home:help')
       .button(i18n.t('core:lang.switch_btn', {}, lang), 'lang:toggle')
@@ -64,7 +64,7 @@ export class HomeActivity extends Activity {
       return true;
     }
     if (data === 'home:vaults') {
-      await ctx.navigation.navigate(ctx.chatId, 'my_vaults', {}, ctx);
+      await ctx.navigation.navigate(ctx.chatId, 'my_vaults', { page: 0 }, ctx);
       return true;
     }
     if (data === 'home:help') {
