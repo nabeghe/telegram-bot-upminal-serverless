@@ -457,9 +457,15 @@ export default function App() {
     if (wa) {
       wa.ready();
       wa.expand();
-      const userLang = wa.initDataUnsafe?.user?.language_code;
-      if (userLang && userLang.startsWith('en')) setLang('en');
     }
+  }, []);
+
+  const toggleLanguage = useCallback(() => {
+    setLang((prev) => {
+      const next = prev === 'fa' ? 'en' : 'fa';
+      callAdminApi('setLanguage', { lang: next }).catch(() => {});
+      return next;
+    });
   }, []);
 
   // Wire Telegram's native BackButton when inside a sub-page
@@ -484,6 +490,9 @@ export default function App() {
     try {
       const data = await callAdminApi('bootstrap');
       setAdmin(data.admin);
+      if (data.lang === 'fa' || data.lang === 'en') {
+        setLang(data.lang);
+      }
       setStats(data.stats);
       setSettings(data.settings || {});
     } catch (e) {
@@ -889,7 +898,7 @@ export default function App() {
             <span className="font-mono">ID: {admin?.userId}</span>
             <button
               type="button"
-              onClick={() => setLang(lang === 'fa' ? 'en' : 'fa')}
+              onClick={toggleLanguage}
               className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center gap-1.5"
             >
               <Globe className="w-3.5 h-3.5" />
@@ -938,7 +947,7 @@ export default function App() {
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={() => setLang(lang === 'fa' ? 'en' : 'fa')}
+              onClick={toggleLanguage}
               className="h-10 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs font-medium text-slate-200 flex items-center gap-1.5"
             >
               <Globe className="w-4 h-4 text-blue-400" />

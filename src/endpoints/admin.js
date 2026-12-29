@@ -77,6 +77,7 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
         pendingDeletions,
         heartbeat,
         settings,
+        callerChat,
       ] = await Promise.all([
         db.$count(chats, eq(chats.type, 'private')),
         db.$count(chats, eq(chats.status, 'active')),
@@ -91,10 +92,14 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
         db.$count(scheduledDeletions, eq(scheduledDeletions.status, 'pending')),
         kv.get('poller:heartbeat'),
         platformSettingsService.getAll(),
+        db.select({ languageCode: chats.languageCode }).from(chats).where(eq(chats.chatId, callerId)).get(),
       ]);
+
+      const resolvedLang = callerChat?.languageCode === 'en' ? 'en' : (callerChat?.languageCode === 'fa' ? 'fa' : (settings.defaultLang === 'en' ? 'en' : 'fa'));
 
       return {
         admin: profile,
+        lang: resolvedLang,
         allPermissions: ALL_ADMIN_PERMISSIONS,
         stats: {
           totalUsers,
@@ -561,6 +566,16 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
       if (!uid) throw new EndpointError('Valid userId required', { code: 'INVALID_INPUT' });
       await adminManager.removeAdmin(uid);
       return { removed: uid };
+    }
+
+    case 'setLanguage': {
+      const nextLang = payload.lang === 'en' ? 'en' : 'fa';
+      await db
+        .update(chats)
+        .set({ languageCode: nextLang, updatedAt: new Date() })
+        .where(eq(chats.chatId, callerId))
+        .run();
+      return { lang: nextLang };
     }
 
     case 'getSettings': {
