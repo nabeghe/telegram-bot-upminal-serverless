@@ -751,7 +751,11 @@ export class InBotAdminPanel {
         { icon: '📦', label: i18n.t('uploader:panel.tab_packs', {}, lang), value: packsCount },
         { icon: '📥', label: i18n.t('manager:bots.label_downloads', {}, lang), value: stats.downloadsCount },
         { icon: '👥', label: i18n.t('manager:bots.label_users', {}, lang), value: stats.usersCount },
-        { icon: '🗄', label: i18n.t('manager:bots.label_vaults', {}, lang), value: activeVaults },
+        {
+          icon: '🗄',
+          label: i18n.t('manager:bots.label_vaults', {}, lang),
+          value: activeVaults > 0 ? activeVaults : i18n.t('manager:bots.vault_pv_default', {}, lang),
+        },
         { icon: '👮', label: i18n.t('uploader:panel.admins_title', {}, lang), value: adminsCount },
       ])
       .build();

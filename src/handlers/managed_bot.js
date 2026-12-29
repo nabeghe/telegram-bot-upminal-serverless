@@ -42,11 +42,11 @@ export default async function handleManagedBot(managedBotUpdate) {
         .quote(i18n.t('manager:create.created_desc', { username: res.bot.username }, lang), { raw: true })
         .build();
       const kb = inlineKeyboard()
-        .button(i18n.t('manager:create.btn_add_vault_now', {}, lang), `botlist:vaults:${res.bot.botId}`, { style: 'primary' })
-        .row()
-        .button(i18n.t('manager:create.btn_open_bot', {}, lang), `botlist:open:${res.bot.botId}`)
-        .row()
         .url(i18n.t('manager:create.btn_go_telegram', {}, lang), `https://t.me/${res.bot.username}`, { style: 'success' })
+        .row()
+        .button(i18n.t('manager:create.btn_open_bot', {}, lang), `botlist:open:${res.bot.botId}`, { style: 'primary' })
+        .row()
+        .button(i18n.t('manager:create.btn_add_vault_now', {}, lang), `botlist:vaults:${res.bot.botId}`)
         .row();
       await api.sendMessage({
         chat_id: userId,

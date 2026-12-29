@@ -12,7 +12,7 @@ const TEMPLATE_VARS = {
   default_user: '{user_name}, {bot_username}',
   delete_notice: '{delete_seconds}, {file_name}',
   force_join_prompt: '{user_name}, {bot_username}',
-  upload_success: '{file_name}, {vault_count}, {link}',
+  upload_success: '{file_name}, {storage_info}, {vault_count}, {link}',
 };
 
 export class BotSettingsActivity extends Activity {

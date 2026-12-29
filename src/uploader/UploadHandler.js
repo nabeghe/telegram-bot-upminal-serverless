@@ -5,7 +5,7 @@ import { richMessage, inlineKeyboard } from '../core/ui/RichMessage.js';
 import { i18n } from '../core/i18n/I18n.js';
 import { generateFileSecret, generateBatchSecret } from './SecretGenerator.js';
 import { formatUploaderMessage } from './MessageFormatter.js';
-import { getManagerBotUsername, resolvePublicBotUsername } from '../services/ManagedBotService.js';
+import { resolvePublicBotUsername } from '../services/ManagedBotService.js';
 
 const MEDIA_GROUP_KV_TTL_SEC = 120;
 
@@ -40,27 +40,12 @@ export class UploadHandler {
       .all();
   }
 
-  async _sendNoVaultNotice(bot, client, chatId, lang) {
-    const managerUsername = await getManagerBotUsername();
-    const payload = {
-      chat_id: chatId,
-      ...richMessage().quote(i18n.t('uploader:upload_no_vault', {}, lang)).build(),
-    };
-    if (managerUsername) {
-      const deepLink = `https://t.me/${managerUsername}?start=vaults_${bot.botId}`;
-      payload.reply_markup = inlineKeyboard()
-        .url(i18n.t('uploader:btn_add_vault_in_manager', {}, lang), deepLink, { style: 'primary' })
-        .row()
-        .buildMarkup();
-    }
-    await client.sendMessage(payload);
-  }
-
   async _replicateMessage({ bot, client, vaults, chatId, uploaderUserId, message }) {
     const media = detectMedia(message);
     if (!media) return null;
 
     const replicated = [];
+    let backupCount = 0;
     for (let i = 0; i < vaults.length; i++) {
       const vault = vaults[i];
       try {
@@ -70,10 +55,11 @@ export class UploadHandler {
           message_id: message.message_id,
         });
         if (fwd?.message_id) {
+          backupCount++;
           replicated.push({
             vaultChatId: vault.chatId,
             messageId: fwd.message_id,
-            sortOrder: i,
+            sortOrder: replicated.length,
           });
         }
       } catch (err) {
@@ -81,10 +67,27 @@ export class UploadHandler {
       }
     }
 
+    // Always include the uploader's Private Chat (PV) message as built-in storage / fallback.
+    // When 0 backup vaults exist, this is sortOrder 0 (instant upload, zero extra API calls).
+    // When backup vaults exist, this sits after them as a resilient failover copy.
+    const pvChatId = Number(chatId);
+    const pvMessageId = Number(message.message_id);
+    if (
+      pvChatId &&
+      pvMessageId &&
+      !replicated.some((r) => Number(r.vaultChatId) === pvChatId && Number(r.messageId) === pvMessageId)
+    ) {
+      replicated.push({
+        vaultChatId: pvChatId,
+        messageId: pvMessageId,
+        sortOrder: replicated.length,
+      });
+    }
+
     if (replicated.length === 0) return null;
 
     const secret = generateFileSecret(12);
-    const vaultStatus = replicated.length === vaults.length ? 'healthy' : 'degraded';
+    const vaultStatus = vaults.length === 0 || backupCount === vaults.length ? 'healthy' : 'degraded';
 
     const inserted = await db
       .insert(botFiles)
@@ -121,7 +124,7 @@ export class UploadHandler {
         .run();
     }
 
-    return { fileId, media, secret, replicatedCount: replicated.length };
+    return { fileId, media, secret, replicatedCount: replicated.length, backupCount };
   }
 
   _buildBatchControls(batchId, count, lang) {
@@ -192,10 +195,6 @@ export class UploadHandler {
     }
 
     const vaults = await this._loadActiveVaults(bot.botId);
-    if (vaults.length === 0) {
-      await this._sendNoVaultNotice(bot, client, chatId, lang);
-      return true;
-    }
 
     const statusMsg = await client.sendMessage({
       chat_id: chatId,
@@ -243,11 +242,16 @@ export class UploadHandler {
 
     const publicUsername = await resolvePublicBotUsername(bot);
     const link = `https://t.me/${publicUsername}?start=${result.secret}`;
+    const storageInfo =
+      result.backupCount > 0
+        ? i18n.t('uploader:storage_pv_and_vaults', { count: result.backupCount }, lang)
+        : i18n.t('uploader:storage_pv_only', {}, lang);
     const successText = formatUploaderMessage(
       'upload_success',
       {
         file_name: result.media.fileName,
         vault_count: result.replicatedCount,
+        storage_info: storageInfo,
         link,
       },
       botSettings,
@@ -285,10 +289,6 @@ export class UploadHandler {
     const maxLabel = maxBatchFiles > 0 ? String(maxBatchFiles) : '∞';
 
     const vaults = await this._loadActiveVaults(bot.botId);
-    if (vaults.length === 0) {
-      await this._sendNoVaultNotice(bot, client, chatId, lang);
-      return true;
-    }
 
     const mgKey = mediaGroupId ? `mg:${bot.botId}:${chatId}:${mediaGroupId}` : null;
     const prevMg = mgKey ? await kv.get(mgKey).catch(() => null) : null;
@@ -482,10 +482,6 @@ export class UploadHandler {
     const maxBatchFiles = getMaxBatchFiles(platformSettings);
 
     const vaults = await this._loadActiveVaults(bot.botId);
-    if (vaults.length === 0) {
-      await this._sendNoVaultNotice(bot, client, chatId, lang);
-      return null;
-    }
 
     const statusMsg = await client.sendMessage({
       chat_id: chatId,

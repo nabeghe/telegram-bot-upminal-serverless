@@ -17,7 +17,7 @@ description: Explains how Managed Bots are provisioned, polled in Telegram Serve
 - `src/tasks/runBroadcast.js`: Admin-Only background broadcast worker (`broadcast_jobs`) supporting `manager`, `single_bot`, and `all_bots` with 429 retry and 403 auto-block.
 
 ## Uploader Engine (`src/uploader/`)
-- `UploadHandler.js`: Replicates media to all active `bot_vault_channels`, supports single (`f-<secret>`) and multi-file Batch (`b-<secret>`, `bot_batches`) uploads, uses linked Relay Bot username via `resolvePublicBotUsername()`, and attaches a direct `https://t.me/<manager>?start=vaults_<botId>` button when no vault is configured.
+- `UploadHandler.js`: Vault Channels are **optional (backup-only)** — works with 0 vaults by storing the uploader's Private Chat (`chatId`, `message_id`) directly in `bot_file_vault_messages` (`sortOrder: 0`, `vaultStatus: 'healthy'`), and when backup `bot_vault_channels` are configured, replicates to all active vaults (`sortOrder: 0..N-1`) plus appends the PV copy (`sortOrder: N`) as resilient fallback. Supports single (`f-<secret>`), multi-file Batch (`b-<secret>`, `bot_batches`, `/batch`), gallery auto-packs, Guided Upload Wizard drafts, and uses linked Relay Bot username via `resolvePublicBotUsername()`.
 - `RelayHandler.js`: Lightweight PV-only anti-ban redirector (`role === 'relay'`) supporting Force-Join (`applyOn: 'relay' | 'both'`) and `verify:<secret>` callbacks.
 - `ForceJoinService.js`:
   - **Global Sponsor Force-Join**: Defaults to `real_check` via Manager Bot (`sdk.api.getChatMember`) with DB TTL caching (`global_force_join_members`); supports optional `soft_once` / `soft_cooldown` and `applyOn`.

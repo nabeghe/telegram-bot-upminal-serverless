@@ -60,7 +60,11 @@ export class BotDetailActivity extends Activity {
     ];
     if (!isRelay) {
       cardRows.push(
-        { icon: '🗄', label: i18n.t('manager:bots.label_vaults', {}, lang), value: stats.vaultsCount },
+        {
+          icon: '🗄',
+          label: i18n.t('manager:bots.label_vaults', {}, lang),
+          value: stats.vaultsCount > 0 ? stats.vaultsCount : i18n.t('manager:bots.vault_pv_default', {}, lang),
+        },
         { icon: '📁', label: i18n.t('manager:bots.label_files', {}, lang), value: stats.filesCount },
         { icon: '📥', label: i18n.t('manager:bots.label_downloads', {}, lang), value: stats.downloadsCount },
         { icon: '👥', label: i18n.t('manager:bots.label_users', {}, lang), value: stats.usersCount },
