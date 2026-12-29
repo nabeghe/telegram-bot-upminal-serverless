@@ -181,6 +181,14 @@ export class BotDetailActivity extends Activity {
       return true;
     }
     if (data === 'bot:rotate_token') {
+      if (bot.status === 'suspended') {
+        await api.answerCallbackQuery({
+          callback_query_id: callbackQuery.id,
+          text: i18n.t('manager:bots.status_suspended', {}, lang),
+          show_alert: true,
+        });
+        return true;
+      }
       await rotateManagedBotToken(botId);
       await api.answerCallbackQuery({
         callback_query_id: callbackQuery.id,

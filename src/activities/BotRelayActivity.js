@@ -190,6 +190,7 @@ export class BotRelayActivity extends Activity {
     if (!text) return false;
 
     const [, relayBotIdStr, field] = this.state.step.split(':');
+    if (!Object.prototype.hasOwnProperty.call(RELAY_TEMPLATE_VARS, field)) return false;
     const relayBotId = Number(relayBotIdStr);
     const relayBot = await db
       .select()

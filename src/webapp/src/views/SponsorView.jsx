@@ -83,6 +83,18 @@ export function SponsorView({
                 }
               />
             </div>
+            {sponsorForm.checkMode === 'soft_cooldown' && (
+              <input
+                type="number"
+                min="1"
+                className={INPUT_CLS}
+                placeholder={t.sponsor.cooldownPh}
+                value={sponsorForm.cooldownHours ?? 24}
+                onChange={(e) =>
+                  setSponsorForm({ ...sponsorForm, cooldownHours: Math.max(1, Number(e.target.value) || 1) })
+                }
+              />
+            )}
             <button type="submit" className={`w-full ${BTN_PRIMARY}`}>
               <Plus className="w-4 h-4" />
               <span>{t.sponsor.save}</span>

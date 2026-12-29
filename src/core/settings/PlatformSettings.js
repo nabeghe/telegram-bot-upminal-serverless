@@ -30,6 +30,42 @@ export const DEFAULT_PLATFORM_SETTINGS = {
   botNameEn: process.env.NAME_EN || process.env.NAME || 'Upminal',
 };
 
+const clampInt = (min, max) => (v) => {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return undefined;
+  return Math.max(min, Math.min(max, Math.floor(n)));
+};
+const asBool = (v) => Boolean(v);
+const asStr = (maxLen = 1000) => (v) => String(v ?? '').slice(0, maxLen);
+
+const SETTINGS_VALIDATORS = {
+  maintenanceMode: asBool,
+  maintenanceMessageFa: asStr(1000),
+  maintenanceMessageEn: asStr(1000),
+  allowNewBots: asBool,
+  freeBotsPerUser: clampInt(0, 100),
+  maxBotsPerUser: clampInt(0, 100),
+  extraBotStarPrice: clampInt(0, 100000),
+  maxTotalBotsPerUser: clampInt(0, 1000),
+  maxVaultsPerBot: clampInt(1, 50),
+  maxForceJoinPerBot: clampInt(1, 50),
+  maxBatchFiles: clampInt(1, 100),
+  defaultAutoDeleteSeconds: clampInt(0, 86400 * 7),
+  defaultForceJoinCacheTtl: clampInt(10, 86400),
+  globalForceJoinCacheTtl: clampInt(10, 86400),
+  rateLimitPerMinute: clampInt(1, 1000),
+  pollIntervalSeconds: clampInt(1, 60),
+  idlePollIntervalSeconds: clampInt(5, 300),
+  idleThresholdSeconds: clampInt(30, 86400),
+  pollerBatchSize: clampInt(1, 50),
+  sponsorForceJoinEnabled: asBool,
+  sponsorMessageFa: asStr(1000),
+  sponsorMessageEn: asStr(1000),
+  defaultLang: (v) => (v === 'en' ? 'en' : 'fa'),
+  botNameFa: asStr(120),
+  botNameEn: asStr(120),
+};
+
 export class PlatformSettingsService {
   async getAll() {
     const rows = await db.select().from(platformSettings).all();
@@ -54,8 +90,11 @@ export class PlatformSettingsService {
 
   async setMany(patch = {}) {
     const allowed = Object.keys(DEFAULT_PLATFORM_SETTINGS);
-    for (const [key, value] of Object.entries(patch)) {
+    for (const [key, rawValue] of Object.entries(patch)) {
       if (!allowed.includes(key)) continue;
+      const validator = SETTINGS_VALIDATORS[key];
+      const value = validator ? validator(rawValue) : rawValue;
+      if (value === undefined) continue;
       await db
         .insert(platformSettings)
         .values({ key, value, updatedAt: new Date() })

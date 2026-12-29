@@ -24,7 +24,7 @@ import {
 } from '../../tgcloud/schema.js';
 import { adminManager, ALL_ADMIN_PERMISSIONS } from '../core/auth/AdminManager.js';
 import { platformSettingsService } from '../core/settings/PlatformSettings.js';
-import { deleteManagedBotCascade } from '../services/ManagedBotService.js';
+import { deleteManagedBotCascade } from '../services/ManagedBotCascade.js';
 import { BotApiClient } from '../core/telegram/BotApiClient.js';
 import {
   normalizeBroadcastFilters,
@@ -33,15 +33,25 @@ import {
   deliverBroadcastMessage,
 } from '../services/BroadcastService.js';
 
+const PLACEHOLDER_RESET_PASSWORDS = new Set(['change_me_to_a_strong_password', 'changeme', 'password', '123456']);
+
 function timingSafeEqualStr(a, b) {
   const sa = String(a || '');
   const sb = String(b || '');
-  if (sa.length === 0 || sa.length !== sb.length) return false;
-  let diff = 0;
-  for (let i = 0; i < sa.length; i++) {
-    diff |= sa.charCodeAt(i) ^ sb.charCodeAt(i);
+  const maxLen = Math.max(sa.length, sb.length);
+  if (maxLen === 0) return false;
+  let diff = sa.length ^ sb.length;
+  for (let i = 0; i < maxLen; i++) {
+    const ca = i < sa.length ? sa.charCodeAt(i) : 0;
+    const cb = i < sb.length ? sb.charCodeAt(i) : 0;
+    diff |= ca ^ cb;
   }
   return diff === 0;
+}
+
+function parseFiniteInt(val, fallback) {
+  const n = Number(val);
+  return Number.isFinite(n) ? Math.trunc(n) : fallback;
 }
 
 async function requirePerm(userId, perm) {
@@ -155,18 +165,29 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
         ? payload.targetBotIds.map(Number).filter((n) => Number.isFinite(n) && n > 0)
         : [];
 
+      let parsedChatId = null;
+      if (payload.chatId !== null && payload.chatId !== undefined && String(payload.chatId).trim() !== '') {
+        const cid = Number(payload.chatId);
+        if (!Number.isSafeInteger(cid) || cid === 0) {
+          throw new EndpointError('chatId must be a valid numeric Telegram Chat ID (e.g. -1001234567890)', {
+            code: 'INVALID_INPUT',
+          });
+        }
+        parsedChatId = cid;
+      }
+
       const values = {
         title: title.slice(0, 80),
         inviteLink: inviteLink.slice(0, 300),
-        chatId: payload.chatId ? Number(payload.chatId) : null,
+        chatId: parsedChatId,
         checkMode,
         applyOn,
-        cooldownHours: Math.max(1, Number(payload.cooldownHours || 24)),
+        cooldownHours: Math.max(1, parseFiniteInt(payload.cooldownHours, 24)),
         targetScope,
         targetBotIds,
-        targetImpressions: Math.max(0, Number(payload.targetImpressions || 0)),
+        targetImpressions: Math.max(0, parseFiniteInt(payload.targetImpressions, 0)),
         isActive: payload.isActive !== false,
-        sortOrder: Number(payload.sortOrder || 0),
+        sortOrder: parseFiniteInt(payload.sortOrder, 0),
         updatedAt: new Date(),
       };
 
@@ -293,40 +314,56 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
     case 'listManagedBots': {
       await requirePerm(callerId, 'bots.manage');
       const q = String(payload.q || '').trim().toLowerCase();
-      const page = Math.max(0, Number(payload.page || 0));
-      const pageSize = Math.max(5, Math.min(50, Number(payload.pageSize || 20)));
+      const page = Math.max(0, parseFiniteInt(payload.page, 0));
+      const pageSize = Math.max(5, Math.min(50, parseFiniteInt(payload.pageSize, 20)));
 
-      const allBots = await db
-        .select({
-          id: managedBots.id,
-          botId: managedBots.botId,
-          ownerUserId: managedBots.ownerUserId,
-          username: managedBots.username,
-          firstName: managedBots.firstName,
-          role: managedBots.role,
-          targetBotId: managedBots.targetBotId,
-          status: managedBots.status,
-          suspendReason: managedBots.suspendReason,
-          lastError: managedBots.lastError,
-          lastActivityAt: managedBots.lastActivityAt,
-          createdAt: managedBots.createdAt,
-        })
-        .from(managedBots)
-        .orderBy(desc(managedBots.createdAt))
-        .all();
+      const pattern = `%${q.replace(/[%_\\]/g, '\\$&')}%`;
+      const whereClause = q
+        ? sql`(LOWER(COALESCE(${managedBots.username}, '')) LIKE ${pattern} ESCAPE '\\' OR LOWER(COALESCE(${managedBots.firstName}, '')) LIKE ${pattern} ESCAPE '\\' OR CAST(${managedBots.botId} AS TEXT) LIKE ${pattern} ESCAPE '\\' OR CAST(${managedBots.ownerUserId} AS TEXT) LIKE ${pattern} ESCAPE '\\')`
+        : undefined;
 
-      const filtered = q
-        ? allBots.filter(
-            (b) =>
-              String(b.username || '').toLowerCase().includes(q) ||
-              String(b.firstName || '').toLowerCase().includes(q) ||
-              String(b.botId).includes(q) ||
-              String(b.ownerUserId).includes(q),
-          )
-        : allBots;
-
-      const total = filtered.length;
-      const slice = filtered.slice(page * pageSize, (page + 1) * pageSize);
+      const [total, slice] = await Promise.all([
+        whereClause ? db.$count(managedBots, whereClause) : db.$count(managedBots),
+        (whereClause
+          ? db
+              .select({
+                id: managedBots.id,
+                botId: managedBots.botId,
+                ownerUserId: managedBots.ownerUserId,
+                username: managedBots.username,
+                firstName: managedBots.firstName,
+                role: managedBots.role,
+                targetBotId: managedBots.targetBotId,
+                status: managedBots.status,
+                suspendReason: managedBots.suspendReason,
+                lastError: managedBots.lastError,
+                lastActivityAt: managedBots.lastActivityAt,
+                createdAt: managedBots.createdAt,
+              })
+              .from(managedBots)
+              .where(whereClause)
+          : db
+              .select({
+                id: managedBots.id,
+                botId: managedBots.botId,
+                ownerUserId: managedBots.ownerUserId,
+                username: managedBots.username,
+                firstName: managedBots.firstName,
+                role: managedBots.role,
+                targetBotId: managedBots.targetBotId,
+                status: managedBots.status,
+                suspendReason: managedBots.suspendReason,
+                lastError: managedBots.lastError,
+                lastActivityAt: managedBots.lastActivityAt,
+                createdAt: managedBots.createdAt,
+              })
+              .from(managedBots)
+        )
+          .orderBy(desc(managedBots.createdAt))
+          .limit(pageSize)
+          .offset(page * pageSize)
+          .all(),
+      ]);
 
       const items = [];
       for (const b of slice) {
@@ -381,28 +418,29 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
     case 'listUsers': {
       await requirePerm(callerId, 'users.manage');
       const q = String(payload.q || '').trim().toLowerCase();
-      const page = Math.max(0, Number(payload.page || 0));
-      const pageSize = Math.max(5, Math.min(50, Number(payload.pageSize || 20)));
+      const page = Math.max(0, parseFiniteInt(payload.page, 0));
+      const pageSize = Math.max(5, Math.min(50, parseFiniteInt(payload.pageSize, 20)));
 
-      const allUsers = await db
-        .select()
-        .from(chats)
-        .where(eq(chats.type, 'private'))
-        .orderBy(desc(chats.lastActiveAt))
-        .all();
-
-      const filtered = q
-        ? allUsers.filter(
-            (u) =>
-              String(u.chatId).includes(q) ||
-              String(u.username || '').toLowerCase().includes(q) ||
-              String(u.firstName || '').toLowerCase().includes(q) ||
-              String(u.lastName || '').toLowerCase().includes(q),
+      const pattern = `%${q.replace(/[%_\\]/g, '\\$&')}%`;
+      const whereClause = q
+        ? and(
+            eq(chats.type, 'private'),
+            sql`(CAST(${chats.chatId} AS TEXT) LIKE ${pattern} ESCAPE '\\' OR LOWER(COALESCE(${chats.username}, '')) LIKE ${pattern} ESCAPE '\\' OR LOWER(COALESCE(${chats.firstName}, '')) LIKE ${pattern} ESCAPE '\\' OR LOWER(COALESCE(${chats.lastName}, '')) LIKE ${pattern} ESCAPE '\\')`,
           )
-        : allUsers;
+        : eq(chats.type, 'private');
 
-      const total = filtered.length;
-      const items = filtered.slice(page * pageSize, (page + 1) * pageSize);
+      const [total, items] = await Promise.all([
+        db.$count(chats, whereClause),
+        db
+          .select()
+          .from(chats)
+          .where(whereClause)
+          .orderBy(desc(chats.lastActiveAt))
+          .limit(pageSize)
+          .offset(page * pageSize)
+          .all(),
+      ]);
+
       return { items, total, page, pageSize };
     }
 
@@ -470,10 +508,24 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
         return { totalRecipients: 0, excludedCount: filters.excludeChatIds.length };
       }
 
+      let activeBotIds = null;
+      if (targetType === 'all_bots') {
+        const activeBotsRows = await db
+          .select({ botId: managedBots.botId })
+          .from(managedBots)
+          .where(eq(managedBots.status, 'active'))
+          .all();
+        activeBotIds = activeBotsRows.map((b) => Number(b.botId));
+        if (activeBotIds.length === 0) {
+          return { totalRecipients: 0, excludedCount: filters.excludeChatIds.length };
+        }
+      }
+
       const targetTable = targetType === 'manager' ? chats : botChats;
       const conditions = buildRecipientWhereConditions(targetTable, {
         targetType,
         targetBotId,
+        activeBotIds,
         filters,
       });
       const totalRecipients = await db.$count(targetTable, and(...conditions));
@@ -559,13 +611,27 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
         throw new EndpointError('targetBotId is required for single_bot broadcast', { code: 'INVALID_INPUT' });
       }
 
-      const targetTable = targetType === 'manager' ? chats : botChats;
-      const conditions = buildRecipientWhereConditions(targetTable, {
-        targetType,
-        targetBotId,
-        filters,
-      });
-      const totalRecipients = await db.$count(targetTable, and(...conditions));
+      let totalRecipients = 0;
+      let activeBotIds = null;
+      if (targetType === 'all_bots') {
+        const activeBotsRows = await db
+          .select({ botId: managedBots.botId })
+          .from(managedBots)
+          .where(eq(managedBots.status, 'active'))
+          .all();
+        activeBotIds = activeBotsRows.map((b) => Number(b.botId));
+      }
+
+      if (targetType !== 'all_bots' || (activeBotIds && activeBotIds.length > 0)) {
+        const targetTable = targetType === 'manager' ? chats : botChats;
+        const conditions = buildRecipientWhereConditions(targetTable, {
+          targetType,
+          targetBotId,
+          activeBotIds,
+          filters,
+        });
+        totalRecipients = await db.$count(targetTable, and(...conditions));
+      }
 
       const inserted = await db
         .insert(broadcastJobs)
@@ -687,7 +753,7 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
     }
 
     case 'upsertAdmin': {
-      if (!profile.isSuperAdmin) {
+      if (!adminManager.isSuperAdmin(callerId)) {
         throw new EndpointError('Only root superadmins can manage admins', { code: 'FORBIDDEN' });
       }
       const uid = Number(payload.userId);
@@ -704,7 +770,7 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
     }
 
     case 'removeAdmin': {
-      if (!profile.isSuperAdmin) {
+      if (!adminManager.isSuperAdmin(callerId)) {
         throw new EndpointError('Only root superadmins can remove admins', { code: 'FORBIDDEN' });
       }
       const uid = Number(payload.userId);
@@ -716,9 +782,20 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
     case 'setLanguage': {
       const nextLang = payload.lang === 'en' ? 'en' : 'fa';
       await db
-        .update(chats)
-        .set({ languageCode: nextLang, updatedAt: new Date() })
-        .where(eq(chats.chatId, callerId))
+        .insert(chats)
+        .values({
+          chatId: callerId,
+          type: 'private',
+          username: user.username || null,
+          firstName: user.first_name || null,
+          lastName: user.last_name || null,
+          languageCode: nextLang,
+          updatedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: chats.chatId,
+          set: { languageCode: nextLang, updatedAt: new Date() },
+        })
         .run();
       return { lang: nextLang };
     }
@@ -735,19 +812,32 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
     }
 
     case 'factoryReset': {
-      if (!profile.isSuperAdmin) {
+      if (!adminManager.isSuperAdmin(callerId)) {
         throw new EndpointError('Only root superadmins can perform a Factory Reset', { code: 'FORBIDDEN' });
       }
       const configuredPassword = String(process.env.FACTORY_RESET_PASSWORD || '').trim();
-      if (!configuredPassword) {
-        throw new EndpointError('FACTORY_RESET_PASSWORD is not configured in .env', { code: 'NOT_CONFIGURED' });
+      if (!configuredPassword || PLACEHOLDER_RESET_PASSWORDS.has(configuredPassword.toLowerCase())) {
+        throw new EndpointError('FACTORY_RESET_PASSWORD must be configured with a strong non-default password in .env', {
+          code: 'NOT_CONFIGURED',
+        });
       }
+
+      const failKey = `factory_reset:fail:${callerId}`;
+      const fails = Number((await kv.get(failKey)) || 0);
+      if (fails >= 5) {
+        throw new EndpointError('Too many failed Factory Reset attempts. Try again in 15 minutes.', {
+          code: 'RATE_LIMITED',
+        });
+      }
+
       if (String(payload.confirmPhrase || '').trim().toUpperCase() !== 'RESET') {
         throw new EndpointError('Confirmation phrase must be RESET', { code: 'INVALID_CONFIRMATION' });
       }
       if (!timingSafeEqualStr(payload.password, configuredPassword)) {
+        await kv.set(failKey, fails + 1, { ttl: 900 }).catch(() => {});
         throw new EndpointError('Invalid Factory Reset password', { code: 'INVALID_PASSWORD' });
       }
+      await kv.delete(failKey).catch(() => {});
 
       const tablesToWipe = [
         scheduledDeletions,

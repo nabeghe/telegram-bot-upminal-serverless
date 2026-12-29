@@ -213,7 +213,18 @@ export class BotFilesActivity extends Activity {
       return true;
     }
     if (data.startsWith('file:open:')) {
-      await ctx.navigation.updateState(ctx.chatId, { fileId: Number(data.split(':')[2]), step: null });
+      const targetFileId = Number(data.split(':')[2]);
+      const ownedFile = await db
+        .select({ id: botFiles.id })
+        .from(botFiles)
+        .where(and(eq(botFiles.id, targetFileId), eq(botFiles.botId, bot.botId)))
+        .get();
+      if (!ownedFile) {
+        await ctx.navigation.updateState(ctx.chatId, { fileId: null, step: null });
+        await ctx.navigation.rerender(ctx.chatId, ctx);
+        return true;
+      }
+      await ctx.navigation.updateState(ctx.chatId, { fileId: ownedFile.id, step: null });
       await ctx.navigation.rerender(ctx.chatId, ctx);
       return true;
     }
@@ -321,6 +332,11 @@ export class BotFilesActivity extends Activity {
     const text = (message.text || '').trim();
     if (!text || !this.state.fileId) return false;
 
+    const bot = await this._loadBot(ctx);
+    if (!bot) return false;
+    const fileId = Number(this.state.fileId);
+    const fileWhere = and(eq(botFiles.id, fileId), eq(botFiles.botId, bot.botId));
+
     if (this.state.step === 'edit_delete') {
       const val = Number(text);
       if (!Number.isFinite(val) || val < -1) {
@@ -330,7 +346,7 @@ export class BotFilesActivity extends Activity {
       await db
         .update(botFiles)
         .set({ deleteAfterSeconds: val === -1 ? null : Math.floor(val), updatedAt: new Date() })
-        .where(eq(botFiles.id, Number(this.state.fileId)))
+        .where(fileWhere)
         .run();
       await ctx.navigation.updateState(ctx.chatId, { step: null });
       await ctx.navigation.rerender(ctx.chatId, ctx, { forceNewMessage: true });
@@ -342,7 +358,7 @@ export class BotFilesActivity extends Activity {
       await db
         .update(botFiles)
         .set({ caption, updatedAt: new Date() })
-        .where(eq(botFiles.id, Number(this.state.fileId)))
+        .where(fileWhere)
         .run();
       await ctx.navigation.updateState(ctx.chatId, { step: null });
       await ctx.navigation.rerender(ctx.chatId, ctx, { forceNewMessage: true });
@@ -354,7 +370,7 @@ export class BotFilesActivity extends Activity {
       await db
         .update(botFiles)
         .set({ password, updatedAt: new Date() })
-        .where(eq(botFiles.id, Number(this.state.fileId)))
+        .where(fileWhere)
         .run();
       await ctx.navigation.updateState(ctx.chatId, { step: null });
       await ctx.navigation.rerender(ctx.chatId, ctx, { forceNewMessage: true });
@@ -370,7 +386,7 @@ export class BotFilesActivity extends Activity {
       await db
         .update(botFiles)
         .set({ maxDownloads: Math.floor(val) === 0 ? null : Math.floor(val), updatedAt: new Date() })
-        .where(eq(botFiles.id, Number(this.state.fileId)))
+        .where(fileWhere)
         .run();
       await ctx.navigation.updateState(ctx.chatId, { step: null });
       await ctx.navigation.rerender(ctx.chatId, ctx, { forceNewMessage: true });
@@ -387,7 +403,7 @@ export class BotFilesActivity extends Activity {
       await db
         .update(botFiles)
         .set({ expiresAt, updatedAt: new Date() })
-        .where(eq(botFiles.id, Number(this.state.fileId)))
+        .where(fileWhere)
         .run();
       await ctx.navigation.updateState(ctx.chatId, { step: null });
       await ctx.navigation.rerender(ctx.chatId, ctx, { forceNewMessage: true });

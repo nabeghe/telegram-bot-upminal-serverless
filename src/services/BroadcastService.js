@@ -115,7 +115,7 @@ export function buildBroadcastReplyMarkup(buttons = []) {
  */
 export function buildRecipientWhereConditions(
   table,
-  { targetType = 'manager', targetBotId = null, filters = {}, cursorRowId = null } = {},
+  { targetType = 'manager', targetBotId = null, activeBotIds = null, filters = {}, cursorRowId = null } = {},
 ) {
   const norm = normalizeBroadcastFilters(filters);
   const conditions = [
@@ -135,10 +135,12 @@ export function buildRecipientWhereConditions(
 
   if (targetType === 'single_bot' && targetBotId) {
     conditions.push(eq(table.botId, Number(targetBotId)));
+  } else if (targetType === 'all_bots' && Array.isArray(activeBotIds) && activeBotIds.length > 0) {
+    conditions.push(inArray(table.botId, activeBotIds.map(Number)));
   }
 
-  // Apply SQL NOT IN when exclude list is small; large lists are also filtered in-memory safely
-  if (norm.excludeChatIds.length > 0 && norm.excludeChatIds.length <= 100) {
+  // Apply SQL NOT IN for all parsed exclude IDs (capped at 500, safely under SQLite's bind limit)
+  if (norm.excludeChatIds.length > 0 && norm.excludeChatIds.length <= 500) {
     conditions.push(notInArray(table.chatId, norm.excludeChatIds));
   }
 

@@ -39,6 +39,9 @@ export default async function cleanupDeletions() {
   let enqueued = 0;
   for (const g of groups.values()) {
     if (enqueued >= 8) break;
+    const inflightKey = `del:inflight:${g.botId}:${g.chatId}`;
+    const claimed = await kv.add(inflightKey, 1, { ttl: 240 }).catch(() => true);
+    if (!claimed) continue;
     await tasks.enqueue('deleteMessages', g);
     enqueued++;
   }

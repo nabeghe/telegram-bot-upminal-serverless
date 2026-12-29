@@ -60,10 +60,40 @@ export default async function deleteMessages(input = {}, ctx = {}) {
             .run();
         }
       } else if (code === 429) {
-        const retryAfter = Math.max(1, Number(err?.parameters?.retry_after || 5));
-        if (retryAfter > maxRetryAfter) maxRetryAfter = retryAfter;
-        retryMessageIds.push(mid);
-        if (rid) retryRecordIds.push(rid);
+        const retryAfter = Math.max(1, Math.min(86400, Number(err?.parameters?.retry_after || 5)));
+        let canRetry = true;
+        if (rid) {
+          const row = await db.select().from(scheduledDeletions).where(eq(scheduledDeletions.id, rid)).get();
+          const nextAttempts = Number(row?.attempts || 0) + 1;
+          const maxAttempts = Number(row?.maxAttempts || 3);
+          if (nextAttempts >= maxAttempts) {
+            canRetry = false;
+            failedCount++;
+            await db
+              .update(scheduledDeletions)
+              .set({
+                attempts: nextAttempts,
+                status: 'failed',
+                lastError: `429 max retries (${maxAttempts}) exceeded`,
+              })
+              .where(eq(scheduledDeletions.id, rid))
+              .run();
+          } else {
+            await db
+              .update(scheduledDeletions)
+              .set({
+                attempts: nextAttempts,
+                lastError: `429 retry_after=${retryAfter}s`,
+              })
+              .where(eq(scheduledDeletions.id, rid))
+              .run();
+          }
+        }
+        if (canRetry) {
+          if (retryAfter > maxRetryAfter) maxRetryAfter = retryAfter;
+          retryMessageIds.push(mid);
+          retryRecordIds.push(rid);
+        }
       } else {
         failedCount++;
         if (rid) {
@@ -89,7 +119,7 @@ export default async function deleteMessages(input = {}, ctx = {}) {
     await tasks.enqueue(
       ctx?.task?.name || 'deleteMessages',
       { botId, chatId, messageIds: retryMessageIds, recordIds: retryRecordIds },
-      { delay: maxRetryAfter },
+      { delay: Math.min(86400, maxRetryAfter) },
     );
   }
 }

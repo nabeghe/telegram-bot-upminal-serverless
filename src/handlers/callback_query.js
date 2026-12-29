@@ -12,8 +12,8 @@ registerAllActivities();
 
 export default async function handleCallbackQuery(callbackQuery, ctx) {
   if (!callbackQuery) return;
-  // Strictly private chats only — never react to callbacks inside groups or channels
-  if (callbackQuery.message?.chat?.type && callbackQuery.message.chat.type !== 'private') return;
+  // Strictly private chats only — never react to callbacks inside groups/channels or message-less inline callbacks
+  if (callbackQuery.message?.chat?.type !== 'private') return;
   const data = callbackQuery.data || '';
 
   const tracked = await chatTracker.trackUpdate({ callback_query: callbackQuery });

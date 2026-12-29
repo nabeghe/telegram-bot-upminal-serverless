@@ -1,5 +1,5 @@
 import { db, api, kv, tasks } from 'sdk';
-import { eq, and, sql } from 'sdk/db';
+import { eq, and, inArray, sql } from 'sdk/db';
 import {
   chats,
   managedBots,
@@ -8,6 +8,7 @@ import {
   botAdmins,
   botVaultChannels,
   botFiles,
+  botBatches,
   botFileVaultMessages,
   botForceJoinChannels,
   botForceJoinMembers,
@@ -85,33 +86,8 @@ export function resolveManagedBotLang({ bot, botSettings = {}, userRow = null, t
 /**
  * Computes a user's bot creation quota (free bots + Stars extra slots, bounded by hard cap).
  */
-export async function getUserBotQuota(userId, settings = null) {
-  const cfg = settings || (await platformSettingsService.getAll());
-  const uid = Number(userId);
-  const [ownedCount, chatRow] = await Promise.all([
-    db.$count(managedBots, eq(managedBots.ownerUserId, uid)),
-    db.select({ extraBotSlots: chats.extraBotSlots }).from(chats).where(eq(chats.chatId, uid)).get(),
-  ]);
-
-  const freeLimit = Math.max(0, Number(cfg.freeBotsPerUser ?? cfg.maxBotsPerUser ?? 2));
-  const extraSlots = Math.max(0, Number(chatRow?.extraBotSlots || 0));
-  const hardCap = Math.max(0, Number(cfg.maxTotalBotsPerUser || 0));
-  const rawAllowed = freeLimit + extraSlots;
-  const effectiveLimit = hardCap > 0 ? Math.min(rawAllowed, hardCap) : rawAllowed;
-  const starPrice = Math.max(0, Number(cfg.extraBotStarPrice || 0));
-  const canBuyMore = starPrice > 0 && (hardCap === 0 || effectiveLimit < hardCap);
-
-  return {
-    ownedCount,
-    freeLimit,
-    extraSlots,
-    effectiveLimit,
-    hardCap,
-    starPrice,
-    canCreate: ownedCount < effectiveLimit,
-    canBuyMore,
-  };
-}
+import { deleteManagedBotCascade, getUserBotQuota } from './ManagedBotCascade.js';
+export { deleteManagedBotCascade, getUserBotQuota };
 
 /**
  * Builds Telegram-compliant default Description (<= 512 chars) and About / short_description (<= 120 chars)
@@ -146,6 +122,9 @@ export async function provisionManagedBot({ ownerUserId, botUser, lang = 'fa' })
     .get();
 
   if (!existing) {
+    if (!settings.allowNewBots) {
+      return { ok: false, reason: 'NEW_BOTS_DISABLED' };
+    }
     const quota = await getUserBotQuota(ownerUserId, settings);
     if (!quota.canCreate) {
       return { ok: false, reason: 'LIMIT_REACHED', max: quota.effectiveLimit, quota };
@@ -440,30 +419,54 @@ export async function upsertUserVault({ ownerUserId, chatId, title }) {
  * but currently belong to an archived (botId = 0) or different bot owned by `ownerUserId`.
  */
 export async function countTransferableFilesForBot(ownerUserId, targetBotId) {
+  const uid = Number(ownerUserId);
+  const targetId = Number(targetBotId);
   const vaults = await db
     .select({ chatId: botVaultChannels.chatId })
     .from(botVaultChannels)
-    .where(eq(botVaultChannels.botId, Number(targetBotId)))
+    .where(eq(botVaultChannels.botId, targetId))
     .all();
   if (vaults.length === 0) return 0;
 
-  const vaultChatIds = new Set(vaults.map((v) => Number(v.chatId)));
+  const vaultChatIds = vaults.map((v) => Number(v.chatId));
   const ownerBots = await db
     .select({ botId: managedBots.botId })
     .from(managedBots)
-    .where(eq(managedBots.ownerUserId, Number(ownerUserId)))
+    .where(eq(managedBots.ownerUserId, uid))
     .all();
-  const allowedSourceBots = new Set([0, ...ownerBots.map((b) => Number(b.botId))]);
-  allowedSourceBots.delete(Number(targetBotId));
+  const allowedSourceBots = [0, ...ownerBots.map((b) => Number(b.botId))].filter((id) => id !== targetId);
+  if (allowedSourceBots.length === 0) return 0;
 
-  const allCopies = await db.select().from(botFileVaultMessages).all();
-  const matchingFileIds = new Set();
-  for (const copy of allCopies) {
-    if (vaultChatIds.has(Number(copy.vaultChatId)) && allowedSourceBots.has(Number(copy.botId))) {
-      matchingFileIds.add(Number(copy.fileId));
+  const candidateCopies = await db
+    .select({ fileId: botFileVaultMessages.fileId, botId: botFileVaultMessages.botId })
+    .from(botFileVaultMessages)
+    .where(
+      and(
+        inArray(botFileVaultMessages.vaultChatId, vaultChatIds),
+        inArray(botFileVaultMessages.botId, allowedSourceBots),
+      ),
+    )
+    .all();
+
+  const candidateFileIds = [...new Set(candidateCopies.map((c) => Number(c.fileId)))];
+  if (candidateFileIds.length === 0) return 0;
+
+  const files = await db
+    .select({ id: botFiles.id, botId: botFiles.botId, ownerUserId: botFiles.ownerUserId })
+    .from(botFiles)
+    .where(inArray(botFiles.id, candidateFileIds))
+    .all();
+
+  const ownedBotSet = new Set(ownerBots.map((b) => Number(b.botId)));
+  let count = 0;
+  for (const file of files) {
+    if (Number(file.botId) === 0) {
+      if (Number(file.ownerUserId) === uid) count++;
+    } else if (ownedBotSet.has(Number(file.botId)) && (!file.ownerUserId || Number(file.ownerUserId) === uid)) {
+      count++;
     }
   }
-  return matchingFileIds.size;
+  return count;
 }
 
 /**
@@ -479,29 +482,38 @@ export async function transferFilesToBot(ownerUserId, targetBotId) {
     .all();
   if (vaults.length === 0) return 0;
 
-  const vaultChatIds = new Set(vaults.map((v) => Number(v.chatId)));
+  const vaultChatIds = vaults.map((v) => Number(v.chatId));
   const ownerBots = await db
     .select({ botId: managedBots.botId })
     .from(managedBots)
     .where(eq(managedBots.ownerUserId, uid))
     .all();
-  const allowedSourceBots = new Set([0, ...ownerBots.map((b) => Number(b.botId))]);
-  allowedSourceBots.delete(targetId);
+  const ownedBotSet = new Set(ownerBots.map((b) => Number(b.botId)));
+  const allowedSourceBots = [0, ...ownedBotSet].filter((id) => id !== targetId);
+  if (allowedSourceBots.length === 0) return 0;
 
-  const allCopies = await db.select().from(botFileVaultMessages).all();
-  const fileIdsToTransfer = new Set();
-  for (const copy of allCopies) {
-    if (vaultChatIds.has(Number(copy.vaultChatId)) && allowedSourceBots.has(Number(copy.botId))) {
-      fileIdsToTransfer.add(Number(copy.fileId));
-    }
-  }
+  const candidateCopies = await db
+    .select({ fileId: botFileVaultMessages.fileId })
+    .from(botFileVaultMessages)
+    .where(
+      and(
+        inArray(botFileVaultMessages.vaultChatId, vaultChatIds),
+        inArray(botFileVaultMessages.botId, allowedSourceBots),
+      ),
+    )
+    .all();
+  const fileIdsToTransfer = [...new Set(candidateCopies.map((c) => Number(c.fileId)))];
 
   let transferred = 0;
   for (const fid of fileIdsToTransfer) {
     const file = await db.select().from(botFiles).where(eq(botFiles.id, fid)).get();
     if (!file) continue;
-    // Verify ownership (either explicit ownerUserId or source bot owned by user)
-    if (file.ownerUserId && Number(file.ownerUserId) !== uid) continue;
+    // Strict ownership verification: archived files (botId = 0) MUST explicitly belong to uid
+    if (Number(file.botId) === 0) {
+      if (Number(file.ownerUserId) !== uid) continue;
+    } else if (!ownedBotSet.has(Number(file.botId)) || (file.ownerUserId && Number(file.ownerUserId) !== uid)) {
+      continue;
+    }
 
     await db
       .update(botFiles)
@@ -526,44 +538,7 @@ export async function transferFilesToBot(ownerUserId, targetBotId) {
  *   so they can be adopted in 1 tap by a replacement bot sharing the same vault!
  * - Any Relay Bot targeting this bot is safely detached (`targetBotId = null`).
  */
-export async function deleteManagedBotCascade(botId, { preserveFiles = false } = {}) {
-  const id = Number(botId);
-  const bot = await db.select().from(managedBots).where(eq(managedBots.botId, id)).get();
-  const ownerId = bot?.ownerUserId || null;
 
-  // Detach any Relay Bots pointing to this bot
-  await db
-    .update(managedBots)
-    .set({ targetBotId: null, updatedAt: new Date() })
-    .where(eq(managedBots.targetBotId, id))
-    .run();
-
-  await db.delete(scheduledDeletions).where(eq(scheduledDeletions.botId, id)).run();
-  await db.delete(globalForceJoinLogs).where(eq(globalForceJoinLogs.botId, id)).run();
-  await db.delete(botForceJoinMembers).where(eq(botForceJoinMembers.botId, id)).run();
-  await db.delete(botForceJoinChannels).where(eq(botForceJoinChannels.botId, id)).run();
-
-  if (preserveFiles && ownerId) {
-    await db
-      .update(botFiles)
-      .set({ botId: 0, ownerUserId: ownerId, updatedAt: new Date() })
-      .where(eq(botFiles.botId, id))
-      .run();
-    await db
-      .update(botFileVaultMessages)
-      .set({ botId: 0 })
-      .where(eq(botFileVaultMessages.botId, id))
-      .run();
-  } else {
-    await db.delete(botFileVaultMessages).where(eq(botFileVaultMessages.botId, id)).run();
-    await db.delete(botFiles).where(eq(botFiles.botId, id)).run();
-  }
-
-  await db.delete(botVaultChannels).where(eq(botVaultChannels.botId, id)).run();
-  await db.delete(botAdmins).where(eq(botAdmins.botId, id)).run();
-  await db.delete(botChats).where(eq(botChats.botId, id)).run();
-  await db.delete(managedBots).where(eq(managedBots.botId, id)).run();
-}
 
 export async function deleteFileCascade(botId, fileId) {
   await db

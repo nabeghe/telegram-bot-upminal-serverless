@@ -1,5 +1,7 @@
 import { api, kv } from 'sdk';
 import { chatTracker } from '../core/chat/ChatTracker.js';
+import { adminManager } from '../core/auth/AdminManager.js';
+import { platformSettingsService } from '../core/settings/PlatformSettings.js';
 import { provisionManagedBot } from '../services/ManagedBotService.js';
 import { i18n } from '../core/i18n/I18n.js';
 import { richMessage, inlineKeyboard } from '../core/ui/RichMessage.js';
@@ -16,6 +18,19 @@ export default async function handleManagedBot(managedBotUpdate) {
   const { userId, lang, isBanned } = tracked;
   if (isBanned) return;
 
+  const isAdmin = await adminManager.isAdmin(userId);
+  const settings = await platformSettingsService.getAll();
+  if (settings.maintenanceMode && !isAdmin) {
+    try {
+      const maintText = lang === 'fa' ? settings.maintenanceMessageFa : settings.maintenanceMessageEn;
+      await api.sendMessage({
+        chat_id: userId,
+        ...richMessage().quote(maintText || i18n.t('core:errors.maintenance', {}, lang)).build(),
+      });
+    } catch {}
+    return;
+  }
+
   const res = await provisionManagedBot({
     ownerUserId: userId,
     botUser: managedBotUpdate.bot,
@@ -28,6 +43,13 @@ export default async function handleManagedBot(managedBotUpdate) {
         await api.sendMessage({
           chat_id: userId,
           ...richMessage().quote(i18n.t('manager:create.limit_reached', { max: res.max }, lang)).build(),
+        });
+      } catch {}
+    } else if (res.reason === 'NEW_BOTS_DISABLED') {
+      try {
+        await api.sendMessage({
+          chat_id: userId,
+          ...richMessage().quote(i18n.t('manager:create.disabled', {}, lang)).build(),
         });
       } catch {}
     }

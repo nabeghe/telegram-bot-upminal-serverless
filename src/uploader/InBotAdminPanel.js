@@ -1526,6 +1526,11 @@ export class InBotAdminPanel {
         const perm = parts[4];
         const row = await db.select().from(botAdmins).where(and(eq(botAdmins.id, rowId), eq(botAdmins.botId, bot.botId))).get();
         if (row && BOT_ADMIN_PERMISSIONS.includes(perm)) {
+          // Sub-admins cannot modify their own permissions or grant permissions they do not possess
+          if (!access.isOwner && (Number(row.userId) === Number(callbackQuery.from.id) || !hasBotPerm(access, perm))) {
+            await client.answerCallbackQuery({ callback_query_id: callbackQuery.id, text: i18n.t('core:errors.unauthorized', {}, lang), show_alert: true });
+            return true;
+          }
           const cur = new Set(normalizeBotAdminPermissions(row.permissions));
           if (cur.has(perm)) cur.delete(perm);
           else cur.add(perm);
@@ -1538,7 +1543,19 @@ export class InBotAdminPanel {
       if (action === 'preset') {
         const rowId = Number(parts[3]);
         const preset = parts[4];
-        const nextPerms = preset === 'full' ? [...BOT_ADMIN_PERMISSIONS] : [...DEFAULT_SUBADMIN_PERMISSIONS];
+        const row = await db.select().from(botAdmins).where(and(eq(botAdmins.id, rowId), eq(botAdmins.botId, bot.botId))).get();
+        if (!row) {
+          await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
+          return true;
+        }
+        if (!access.isOwner && Number(row.userId) === Number(callbackQuery.from.id)) {
+          await client.answerCallbackQuery({ callback_query_id: callbackQuery.id, text: i18n.t('core:errors.unauthorized', {}, lang), show_alert: true });
+          return true;
+        }
+        const desiredPerms = preset === 'full' ? [...BOT_ADMIN_PERMISSIONS] : [...DEFAULT_SUBADMIN_PERMISSIONS];
+        const nextPerms = access.isOwner
+          ? desiredPerms
+          : desiredPerms.filter((p) => hasBotPerm(access, p));
         await db
           .update(botAdmins)
           .set({ canUpload: true, permissions: nextPerms })
@@ -1778,6 +1795,28 @@ export class InBotAdminPanel {
     if (!access?.isActive) {
       await this._setPending(bot.botId, chatId, null);
       return false;
+    }
+
+    // Re-verify granular permission for the pending admin action
+    const requiredPerm =
+      pending === 'adm:add_admin'
+        ? 'admins'
+        : pending === 'adm:search' || pending.startsWith('adm:edit:')
+          ? 'files'
+          : pending === 'adm:wiz'
+            ? 'upload'
+            : pending === 'adm:fj'
+              ? 'force_join'
+              : pending.startsWith('adm:set:')
+                ? 'settings'
+                : null;
+    if (requiredPerm && !hasBotPerm(access, requiredPerm)) {
+      await this._setPending(bot.botId, chatId, null);
+      await client.sendMessage({
+        chat_id: chatId,
+        ...richMessage().quote(i18n.t('core:errors.unauthorized', {}, lang)).build(),
+      });
+      return true;
     }
 
     // 1. Add Sub-Admin input (`users_shared`, forward, ID, @username)

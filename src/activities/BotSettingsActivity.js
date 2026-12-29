@@ -249,9 +249,14 @@ export class BotSettingsActivity extends Activity {
         await api.sendMessage({ chat_id: ctx.chatId, ...richMessage().text(i18n.t('core:errors.invalid_input', {}, lang)).build() });
         return true;
       }
-      current.autoDeleteSeconds = Math.floor(sec);
+      const cleanSec = Math.floor(sec);
+      current.autoDeleteSeconds = cleanSec;
+      if (cleanSec > 0) {
+        current.lastAutoDeleteSeconds = cleanSec;
+      }
     } else if (this.state.step.startsWith('tpl:')) {
       const field = this.state.step.slice(4);
+      if (!Object.prototype.hasOwnProperty.call(TEMPLATE_VARS, field)) return false;
       current.messages = { ...(current.messages || {}) };
       current.messages[field] = text.toLowerCase() === 'reset' ? '' : text.slice(0, 2000);
     } else {

@@ -32,11 +32,24 @@ export default async function runBroadcast(input = {}, ctx = {}) {
   const jobId = Number(input.jobId);
   if (!jobId) return;
 
-  const acquired = await kv.add(lockKey(jobId), { at: Math.floor(Date.now() / 1000) }, { ttl: 60 });
+  const leaseId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const acquired = await kv.add(lockKey(jobId), leaseId, { ttl: 60 });
   if (!acquired) {
     // Another worker invocation is currently processing this exact job
     return;
   }
+
+  let lockReleased = false;
+  const releaseLock = async () => {
+    if (lockReleased) return;
+    lockReleased = true;
+    try {
+      const current = await kv.get(lockKey(jobId));
+      if (current === leaseId) {
+        await kv.delete(lockKey(jobId));
+      }
+    } catch {}
+  };
 
   try {
     const job = await db.select().from(broadcastJobs).where(eq(broadcastJobs.id, jobId)).get();
@@ -201,12 +214,26 @@ export default async function runBroadcast(input = {}, ctx = {}) {
       .run();
 
     // Release lock BEFORE enqueuing next batch so a fast 1s worker isn't blocked
-    await kv.delete(lockKey(jobId)).catch(() => {});
+    await releaseLock();
 
     if (nextStatus === 'running' && hasMore) {
       await tasks.enqueue(ctx?.task?.name || 'runBroadcast', { jobId }, { delay: retryDelay });
     }
+  } catch (err) {
+    const errMsg = String(err?.description || err?.message || 'Broadcast worker error').slice(0, 250);
+    try {
+      await db
+        .update(broadcastJobs)
+        .set({
+          status: 'failed',
+          lastError: errMsg,
+          finishedAt: Math.floor(Date.now() / 1000),
+          updatedAt: new Date(),
+        })
+        .where(eq(broadcastJobs.id, jobId))
+        .run();
+    } catch {}
   } finally {
-    await kv.delete(lockKey(jobId)).catch(() => {});
+    await releaseLock();
   }
 }

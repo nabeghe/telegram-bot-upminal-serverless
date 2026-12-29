@@ -3,7 +3,7 @@ import { eq, and, asc } from 'sdk/db';
 import { managedBots, botVaultChannels, userVaults } from '../../tgcloud/schema.js';
 import { Activity } from '../core/activity/Activity.js';
 import { i18n } from '../core/i18n/I18n.js';
-import { richMessage, inlineKeyboard } from '../core/ui/RichMessage.js';
+import { richMessage, inlineKeyboard, escapeHtml } from '../core/ui/RichMessage.js';
 import { BotApiClient } from '../core/telegram/BotApiClient.js';
 import { platformSettingsService } from '../core/settings/PlatformSettings.js';
 import {
@@ -166,7 +166,7 @@ export class BotVaultsActivity extends Activity {
       await api.sendMessage({
         chat_id: ctx.chatId,
         ...richMessage()
-          .quote(i18n.t(errKey, { username: bot.username, title: check.title }, lang), { raw: true })
+          .quote(i18n.t(errKey, { username: bot.username, title: escapeHtml(check.title || '') }, lang), { raw: true })
           .build(),
       });
       return false;

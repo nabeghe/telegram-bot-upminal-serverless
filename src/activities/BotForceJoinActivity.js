@@ -29,7 +29,7 @@ export class BotForceJoinActivity extends Activity {
       return {
         ...richMessage()
           .header('📢', i18n.t('manager:force_join.title', { username: bot.username }, lang))
-          .quote(i18n.t('manager:force_join.ask_chat', { username: bot.username }, lang))
+          .quote(i18n.t('manager:force_join.ask_chat', { username: bot.username }, lang), { raw: true })
           .build(),
         keyboard: [],
       };
@@ -220,16 +220,22 @@ export class BotForceJoinActivity extends Activity {
   async onMessage(message, ctx) {
     const lang = ctx.lang || 'fa';
     const text = (message.text || '').trim();
-    if (!text) return false;
+    const forwardedChatId =
+      message.forward_origin?.chat?.id ||
+      message.forward_from_chat?.id ||
+      null;
+    if (!text && !forwardedChatId) return false;
     const bot = await this._loadBot(ctx);
     if (!bot) return false;
 
     const draft = { ...(this.state.draft || {}) };
 
     if (this.state.step === 'ask_chat') {
+      const chatInput = forwardedChatId ?? text;
+      if (!chatInput) return false;
       try {
         const client = new BotApiClient(bot.token);
-        const info = await client.getChat({ chat_id: text });
+        const info = await client.getChat({ chat_id: chatInput });
         draft.chatId = Number(info.id);
         draft.suggestedTitle = info.title || info.username || String(info.id);
         await ctx.navigation.updateState(ctx.chatId, { step: 'ask_title', draft });
@@ -244,6 +250,8 @@ export class BotForceJoinActivity extends Activity {
       }
       return true;
     }
+
+    if (!text) return false;
 
     if (this.state.step === 'ask_title') {
       draft.title = text.slice(0, 64);

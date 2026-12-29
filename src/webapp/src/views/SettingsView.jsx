@@ -15,16 +15,16 @@ export function SettingsView({
   onFactoryReset,
 }) {
   const numericFields = [
-    ['freeBotsPerUser', t.settings.freeBots],
-    ['extraBotStarPrice', t.settings.starPrice],
-    ['maxTotalBotsPerUser', t.settings.maxTotalBots],
-    ['maxVaultsPerBot', t.settings.maxVaults],
-    ['maxBatchFiles', t.settings.maxBatchFiles],
-    ['defaultAutoDeleteSeconds', t.settings.autoDelete],
-    ['globalForceJoinCacheTtl', t.settings.globalCacheTtl],
-    ['rateLimitPerMinute', t.settings.rateLimit],
-    ['pollIntervalSeconds', t.settings.pollInterval],
-    ['idlePollIntervalSeconds', t.settings.idleInterval],
+    ['freeBotsPerUser', t.settings.freeBots, 0],
+    ['extraBotStarPrice', t.settings.starPrice, 0],
+    ['maxTotalBotsPerUser', t.settings.maxTotalBots, 0],
+    ['maxVaultsPerBot', t.settings.maxVaults, 1],
+    ['maxBatchFiles', t.settings.maxBatchFiles, 1],
+    ['defaultAutoDeleteSeconds', t.settings.autoDelete, 0],
+    ['globalForceJoinCacheTtl', t.settings.globalCacheTtl, 10],
+    ['rateLimitPerMinute', t.settings.rateLimit, 1],
+    ['pollIntervalSeconds', t.settings.pollInterval, 1],
+    ['idlePollIntervalSeconds', t.settings.idleInterval, 5],
   ];
 
   return (
@@ -85,14 +85,14 @@ export function SettingsView({
           <div className="lg:col-span-7">
             <Panel title={t.settings.limitsTitle}>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                {numericFields.map(([key, label]) => (
+                {numericFields.map(([key, label, minVal]) => (
                   <div key={key}>
                     <label className="block text-xs text-zinc-400 mb-1.5">{label}</label>
                     <input
                       type="number"
-                      min="0"
+                      min={minVal}
                       className={`${INPUT_CLS} font-mono tabular-nums`}
-                      value={settings[key] ?? 0}
+                      value={settings[key] ?? minVal}
                       onChange={(e) => setSettings({ ...settings, [key]: Number(e.target.value) })}
                     />
                   </div>
@@ -109,7 +109,7 @@ export function SettingsView({
       </form>
 
       {/* Root-SuperAdmin-Only 3-Step Factory Reset Danger Zone */}
-      {admin?.isSuperAdmin && (
+      {admin?.isRootSuperAdmin && (
         <section className="rounded-xl bg-red-950/20 border border-red-500/25 p-4 sm:p-5 space-y-3.5">
           <div className="flex items-center gap-2 text-red-400 font-semibold text-sm">
             <AlertTriangle className="w-4 h-4 shrink-0" />

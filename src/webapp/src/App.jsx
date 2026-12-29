@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import {
   LayoutDashboard,
   Megaphone,
@@ -96,10 +96,21 @@ export default function App() {
 
   const t = LABELS[lang];
   const isRtl = lang === 'fa';
+  const toastTimerRef = useRef(null);
+  const requestSeqRef = useRef(0);
+  const skipInitialDashboardRef = useRef(true);
 
   const notify = useCallback((msg) => {
     setToast(msg);
-    setTimeout(() => setToast(''), 2600);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
+      setToast('');
+      toastTimerRef.current = null;
+    }, 2600);
+  }, []);
+
+  useEffect(() => () => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
   }, []);
 
   const goHome = useCallback(() => setTab('dashboard'), []);
@@ -115,12 +126,10 @@ export default function App() {
   }, [lang, isRtl]);
 
   const toggleLanguage = useCallback(() => {
-    setLang((prev) => {
-      const next = prev === 'fa' ? 'en' : 'fa';
-      callAdminApi('setLanguage', { lang: next }).catch(() => {});
-      return next;
-    });
-  }, []);
+    const next = lang === 'fa' ? 'en' : 'fa';
+    setLang(next);
+    callAdminApi('setLanguage', { lang: next }).catch(() => {});
+  }, [lang]);
 
   const loadBootstrap = useCallback(async () => {
     setLoading(true);
@@ -133,6 +142,7 @@ export default function App() {
       }
       setStats(data.stats);
       setSettings(data.settings || {});
+      skipInitialDashboardRef.current = true;
     } catch (e) {
       setError(e.message || 'Failed to load admin panel');
     } finally {
@@ -142,19 +152,24 @@ export default function App() {
 
   const loadTabData = useCallback(
     async (activeTab, showSpin = false) => {
+      const reqId = ++requestSeqRef.current;
       if (showSpin) setRefreshing(true);
       try {
         if (activeTab === 'dashboard') {
           const d = await callAdminApi('getDashboard');
+          if (reqId !== requestSeqRef.current) return;
           setStats(d.stats);
         } else if (activeTab === 'monitor') {
           const d = await callAdminApi('getBackgroundMonitor');
+          if (reqId !== requestSeqRef.current) return;
           setMonitor(d);
         } else if (activeTab === 'broadcast') {
           const d = await callAdminApi('listBroadcastTargets');
+          if (reqId !== requestSeqRef.current) return;
           setBroadcastData(d);
         } else if (activeTab === 'sponsor') {
           const d = await callAdminApi('listSponsorChannels');
+          if (reqId !== requestSeqRef.current) return;
           setSponsors(d.items || []);
         } else if (activeTab === 'bots') {
           const d = await callAdminApi('listManagedBots', {
@@ -162,6 +177,7 @@ export default function App() {
             page: botsMeta.page,
             pageSize: 15,
           });
+          if (reqId !== requestSeqRef.current) return;
           setBots(d.items || []);
           setBotsMeta((prev) => ({ ...prev, total: d.total ?? (d.items || []).length }));
         } else if (activeTab === 'users') {
@@ -170,19 +186,22 @@ export default function App() {
             page: usersMeta.page,
             pageSize: 15,
           });
+          if (reqId !== requestSeqRef.current) return;
           setUsers(d.items || []);
           setUsersMeta((prev) => ({ ...prev, total: d.total ?? (d.items || []).length }));
         } else if (activeTab === 'admins') {
           const d = await callAdminApi('listAdmins');
+          if (reqId !== requestSeqRef.current) return;
           setAdminsData(d);
         } else if (activeTab === 'settings') {
           const d = await callAdminApi('getSettings');
+          if (reqId !== requestSeqRef.current) return;
           setSettings(d.settings || {});
         }
       } catch (err) {
-        notify(err.message);
+        if (reqId === requestSeqRef.current) notify(err.message);
       } finally {
-        if (showSpin) setRefreshing(false);
+        if (showSpin && reqId === requestSeqRef.current) setRefreshing(false);
       }
     },
     [botsMeta.q, botsMeta.page, usersMeta.q, usersMeta.page, notify],
@@ -193,9 +212,16 @@ export default function App() {
   }, [loadBootstrap]);
 
   useEffect(() => {
-    if (!loading && admin) {
-      loadTabData(tab);
+    if (loading || !admin) return undefined;
+    if (tab === 'dashboard' && skipInitialDashboardRef.current) {
+      skipInitialDashboardRef.current = false;
+      return undefined;
     }
+    const isSearchTab = tab === 'bots' || tab === 'users';
+    const timer = setTimeout(() => {
+      loadTabData(tab);
+    }, isSearchTab ? 220 : 0);
+    return () => clearTimeout(timer);
   }, [tab, loading, admin, loadTabData]);
 
   useEffect(() => {
@@ -320,7 +346,13 @@ export default function App() {
   const handleDeleteBot = async (botId) => {
     try {
       await callAdminApi('deleteManagedBot', { botId });
-      setBots((prev) => prev.filter((b) => b.botId !== botId));
+      const remaining = bots.filter((b) => b.botId !== botId);
+      setBots(remaining);
+      setBotsMeta((prev) => ({
+        ...prev,
+        total: Math.max(0, (prev.total || 0) - 1),
+        page: remaining.length === 0 && prev.page > 0 ? prev.page - 1 : prev.page,
+      }));
     } catch (err) {
       notify(err.message);
     }
@@ -489,77 +521,97 @@ export default function App() {
     [t.monitor.ago, t.monitor.never],
   );
 
+  const hasAdminPerm = useCallback(
+    (perm) => {
+      if (!perm) return true;
+      if (!admin) return false;
+      if (admin.isSuperAdmin || admin.isRootSuperAdmin) return true;
+      const perms = Array.isArray(admin.permissions) ? admin.permissions : [];
+      return perms.includes('*') || perms.includes(perm);
+    },
+    [admin],
+  );
+
   const menuSections = useMemo(
-    () => [
-      {
-        id: 'dashboard',
-        group: 'overview',
-        label: t.tabs.dashboard,
-        icon: LayoutDashboard,
-        inHub: false,
-      },
-      {
-        id: 'monitor',
-        group: 'overview',
-        label: t.tabs.monitor,
-        desc: t.cards.monitorDesc,
-        icon: ActivityIcon,
-        badge: stats?.pendingDeletions > 0 ? String(stats.pendingDeletions) : null,
-        inHub: true,
-      },
-      {
-        id: 'bots',
-        group: 'operations',
-        label: t.tabs.bots,
-        desc: t.cards.botsDesc,
-        icon: Bot,
-        badge: stats ? `${stats.activeBots}/${stats.totalBots}` : null,
-        inHub: true,
-      },
-      {
-        id: 'users',
-        group: 'operations',
-        label: t.tabs.users,
-        desc: t.cards.usersDesc,
-        icon: Users,
-        badge: stats ? String(stats.totalUsers) : null,
-        inHub: true,
-      },
-      {
-        id: 'broadcast',
-        group: 'operations',
-        label: t.tabs.broadcast,
-        desc: t.cards.broadcastDesc,
-        icon: Send,
-        inHub: true,
-      },
-      {
-        id: 'sponsor',
-        group: 'operations',
-        label: t.tabs.sponsor,
-        desc: t.cards.sponsorDesc,
-        icon: Megaphone,
-        badge: stats ? String(stats.activeSponsors) : null,
-        inHub: true,
-      },
-      {
-        id: 'admins',
-        group: 'system',
-        label: t.tabs.admins,
-        desc: t.cards.adminsDesc,
-        icon: Shield,
-        inHub: true,
-      },
-      {
-        id: 'settings',
-        group: 'system',
-        label: t.tabs.settings,
-        desc: t.cards.settingsDesc,
-        icon: Settings,
-        inHub: true,
-      },
-    ],
-    [t, stats],
+    () =>
+      [
+        {
+          id: 'dashboard',
+          group: 'overview',
+          perm: 'dashboard.view',
+          label: t.tabs.dashboard,
+          icon: LayoutDashboard,
+          inHub: false,
+        },
+        {
+          id: 'monitor',
+          group: 'overview',
+          perm: 'dashboard.view',
+          label: t.tabs.monitor,
+          desc: t.cards.monitorDesc,
+          icon: ActivityIcon,
+          badge: stats?.pendingDeletions > 0 ? String(stats.pendingDeletions) : null,
+          inHub: true,
+        },
+        {
+          id: 'bots',
+          group: 'operations',
+          perm: 'bots.manage',
+          label: t.tabs.bots,
+          desc: t.cards.botsDesc,
+          icon: Bot,
+          badge: stats ? `${stats.activeBots}/${stats.totalBots}` : null,
+          inHub: true,
+        },
+        {
+          id: 'users',
+          group: 'operations',
+          perm: 'users.manage',
+          label: t.tabs.users,
+          desc: t.cards.usersDesc,
+          icon: Users,
+          badge: stats ? String(stats.totalUsers) : null,
+          inHub: true,
+        },
+        {
+          id: 'broadcast',
+          group: 'operations',
+          perm: 'settings.manage',
+          label: t.tabs.broadcast,
+          desc: t.cards.broadcastDesc,
+          icon: Send,
+          inHub: true,
+        },
+        {
+          id: 'sponsor',
+          group: 'operations',
+          perm: 'sponsor.manage',
+          label: t.tabs.sponsor,
+          desc: t.cards.sponsorDesc,
+          icon: Megaphone,
+          badge: stats ? String(stats.activeSponsors) : null,
+          inHub: true,
+        },
+        {
+          id: 'admins',
+          group: 'system',
+          perm: 'admins.manage',
+          label: t.tabs.admins,
+          desc: t.cards.adminsDesc,
+          icon: Shield,
+          inHub: true,
+        },
+        {
+          id: 'settings',
+          group: 'system',
+          perm: 'settings.manage',
+          label: t.tabs.settings,
+          desc: t.cards.settingsDesc,
+          icon: Settings,
+          inHub: true,
+        },
+      ].filter((item) => hasAdminPerm(item.perm)),
+    [t, stats, hasAdminPerm],
   );
 
   if (loading) {

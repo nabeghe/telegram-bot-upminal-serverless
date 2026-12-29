@@ -6,7 +6,7 @@ import {
   botFileVaultMessages,
   scheduledDeletions,
 } from '../../tgcloud/schema.js';
-import { richMessage } from '../core/ui/RichMessage.js';
+import { richMessage, escapeHtml } from '../core/ui/RichMessage.js';
 import { i18n } from '../core/i18n/I18n.js';
 import { formatUploaderMessage } from './MessageFormatter.js';
 
@@ -77,7 +77,7 @@ export class FileDeliveryService {
           copyParams.protect_content = true;
         }
         if (file.caption !== null && file.caption !== undefined) {
-          copyParams.caption = file.caption;
+          copyParams.caption = escapeHtml(file.caption);
           copyParams.parse_mode = 'HTML';
         }
         const res = await client.copyMessage(copyParams);
@@ -135,7 +135,7 @@ export class FileDeliveryService {
               .raw(
                 i18n.t(
                   'uploader:vault_alert_owner',
-                  { file_id: file.id, secret: file.secret, error: lastError || 'Unknown' },
+                  { file_id: file.id, secret: file.secret, error: escapeHtml(lastError || 'Unknown') },
                   lang,
                 ),
               )
@@ -395,7 +395,7 @@ export class FileDeliveryService {
           message_id: copy.messageId,
         };
         if (file.caption !== null && file.caption !== undefined) {
-          copyParams.caption = file.caption;
+          copyParams.caption = escapeHtml(file.caption);
           copyParams.parse_mode = 'HTML';
         }
         const res = await client.copyMessage(copyParams);

@@ -1,10 +1,11 @@
 import { db } from 'sdk';
-import { eq } from 'sdk/db';
-import { managedBots } from '../../tgcloud/schema.js';
+import { eq, and } from 'sdk/db';
+import { managedBots, botChats } from '../../tgcloud/schema.js';
 import { BotApiClient } from '../core/telegram/BotApiClient.js';
+import { rateLimiter } from '../core/limits/RateLimiter.js';
 import { richMessage, inlineKeyboard } from '../core/ui/RichMessage.js';
 import { i18n } from '../core/i18n/I18n.js';
-import { resolveManagedBotLang } from '../services/ManagedBotService.js';
+import { mergeBotSettings, resolveManagedBotLang } from '../services/ManagedBotService.js';
 import { formatUploaderMessage } from './MessageFormatter.js';
 import { forceJoinService } from './ForceJoinService.js';
 
@@ -30,11 +31,35 @@ export class RelayHandler {
     const lang = resolveManagedBotLang({ bot, botSettings, telegramUser: from });
     const text = (message.text || '').trim();
 
+    if (userId !== Number(bot.ownerUserId)) {
+      const rl = await rateLimiter.check(`relay:${bot.botId}`, userId, platformSettings?.rateLimitPerMinute || 30);
+      if (!rl.allowed) {
+        await client.sendMessage({
+          chat_id: chatId,
+          ...richMessage().quote(i18n.t('core:errors.rate_limited', {}, lang)).build(),
+        });
+        return;
+      }
+    }
+
     const targetBot = await this._resolveTarget(bot);
     if (!targetBot) {
       await client.sendMessage({
         chat_id: chatId,
         ...richMessage().quote(i18n.t('uploader:relay_no_target', {}, lang)).build(),
+      });
+      return;
+    }
+
+    const targetUserRow = await db
+      .select({ isBanned: botChats.isBanned })
+      .from(botChats)
+      .where(and(eq(botChats.botId, targetBot.botId), eq(botChats.chatId, userId)))
+      .get();
+    if (targetUserRow?.isBanned) {
+      await client.sendMessage({
+        chat_id: chatId,
+        ...richMessage().quote(i18n.t('core:errors.banned', {}, lang)).build(),
       });
       return;
     }
@@ -107,11 +132,37 @@ export class RelayHandler {
     const lang = resolveManagedBotLang({ bot, botSettings, telegramUser: callbackQuery.from });
     const payload = data.slice(7);
 
+    if (userId !== Number(bot.ownerUserId)) {
+      const rl = await rateLimiter.check(`relay:${bot.botId}`, userId, platformSettings?.rateLimitPerMinute || 30);
+      if (!rl.allowed) {
+        await client.answerCallbackQuery({
+          callback_query_id: callbackQuery.id,
+          text: i18n.t('core:errors.rate_limited', {}, lang),
+          show_alert: true,
+        });
+        return;
+      }
+    }
+
     const targetBot = await this._resolveTarget(bot);
     if (!targetBot) {
       await client.answerCallbackQuery({
         callback_query_id: callbackQuery.id,
         text: i18n.t('uploader:relay_no_target', {}, lang),
+        show_alert: true,
+      });
+      return;
+    }
+
+    const targetUserRow = await db
+      .select({ isBanned: botChats.isBanned })
+      .from(botChats)
+      .where(and(eq(botChats.botId, targetBot.botId), eq(botChats.chatId, userId)))
+      .get();
+    if (targetUserRow?.isBanned) {
+      await client.answerCallbackQuery({
+        callback_query_id: callbackQuery.id,
+        text: i18n.t('core:errors.banned', {}, lang),
         show_alert: true,
       });
       return;
@@ -154,9 +205,10 @@ export class RelayHandler {
     promptMessageId = null,
   }) {
     const targetClient = targetBot.token ? new BotApiClient(targetBot.token) : null;
+    const targetBotSettings = mergeBotSettings(targetBot.settings, platformSettings);
     const check = await forceJoinService.checkAll({
       bot: targetBot,
-      botSettings,
+      botSettings: targetBotSettings,
       platformSettings,
       client,
       fallbackClient: targetClient,
@@ -172,7 +224,7 @@ export class RelayHandler {
         secret: payload,
         userName,
         bot: targetBot,
-        botSettings,
+        botSettings: targetBotSettings,
         platformSettings,
         lang,
       });

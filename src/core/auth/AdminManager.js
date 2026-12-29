@@ -41,6 +41,7 @@ export class AdminManager {
         label: 'Root Admin',
         permissions: ['*'],
         isSuperAdmin: true,
+        isRootSuperAdmin: true,
       };
     }
 
@@ -58,6 +59,7 @@ export class AdminManager {
       label: row.label || '',
       permissions: isSuper ? ['*'] : (Array.isArray(row.permissions) ? row.permissions : []),
       isSuperAdmin: isSuper,
+      isRootSuperAdmin: false,
     };
   }
 

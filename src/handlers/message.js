@@ -25,46 +25,11 @@ export default async function handleMessage(message, ctx) {
   const tracked = await chatTracker.trackUpdate({ message });
   const { chatId, userId, lang, isBanned } = tracked;
 
-  if (isBanned) {
-    await api.sendMessage({
-      chat_id: chatId,
-      ...richMessage().quote(i18n.t('core:errors.banned', {}, lang)).build(),
-    });
-    return;
-  }
-
   const isAdmin = await adminManager.isAdmin(userId);
   const settings = await platformSettingsService.getAll();
-  if (settings.maintenanceMode && !isAdmin) {
-    const maintText = lang === 'fa' ? settings.maintenanceMessageFa : settings.maintenanceMessageEn;
-    await api.sendMessage({
-      chat_id: chatId,
-      ...richMessage().quote(maintText || i18n.t('core:errors.maintenance', {}, lang)).build(),
-    });
-    return;
-  }
 
-  if (!isAdmin && !message.successful_payment && !message.managed_bot_created) {
-    const rl = await rateLimiter.check('mgr', userId, settings.rateLimitPerMinute);
-    if (!rl.allowed) {
-      await api.sendMessage({
-        chat_id: chatId,
-        ...richMessage().quote(i18n.t('core:errors.rate_limited', {}, lang)).build(),
-      });
-      return;
-    }
-  }
-
-  const navCtx = {
-    chatId,
-    userId,
-    lang,
-    isAdmin,
-    navigation: navigationManager,
-    update: ctx?.update,
-  };
-
-  // Out-of-activity global service message: Telegram Stars Successful Payment
+  // Out-of-activity global service message: Telegram Stars Successful Payment.
+  // Always record an already-charged payment even if ban/maintenance changed right after pre_checkout_query.
   if (message.successful_payment?.currency === 'XTR') {
     const sp = message.successful_payment;
     const chargeId = String(sp.telegram_payment_charge_id || `xtr_${Date.now()}`);
@@ -99,23 +64,62 @@ export default async function handleMessage(message, ctx) {
           .run();
       }
 
-      const quotaAfterPay = await getUserBotQuota(userId, settings);
-      const msg = richMessage()
-        .header('⭐️', i18n.t('manager:create.stars_paid_title', {}, lang))
-        .quote(i18n.t('manager:create.stars_paid_desc', { amount: sp.total_amount }, lang))
-        .build();
+      if (!isBanned) {
+        const quotaAfterPay = await getUserBotQuota(userId, settings);
+        const msg = richMessage()
+          .header('⭐️', i18n.t('manager:create.stars_paid_title', {}, lang))
+          .quote(i18n.t('manager:create.stars_paid_desc', { amount: sp.total_amount }, lang))
+          .build();
+        await api.sendMessage({
+          chat_id: chatId,
+          ...msg,
+          reply_markup: buildHomeReplyKeyboard({
+            lang,
+            isAdmin,
+            canCreate: Boolean(settings.allowNewBots && quotaAfterPay.canCreate),
+          }),
+        });
+      }
+      return;
+    }
+  }
+
+  if (isBanned) {
+    await api.sendMessage({
+      chat_id: chatId,
+      ...richMessage().quote(i18n.t('core:errors.banned', {}, lang)).build(),
+    });
+    return;
+  }
+
+  if (settings.maintenanceMode && !isAdmin) {
+    const maintText = lang === 'fa' ? settings.maintenanceMessageFa : settings.maintenanceMessageEn;
+    await api.sendMessage({
+      chat_id: chatId,
+      ...richMessage().quote(maintText || i18n.t('core:errors.maintenance', {}, lang)).build(),
+    });
+    return;
+  }
+
+  if (!isAdmin && !message.successful_payment && !message.managed_bot_created) {
+    const rl = await rateLimiter.check('mgr', userId, settings.rateLimitPerMinute);
+    if (!rl.allowed) {
       await api.sendMessage({
         chat_id: chatId,
-        ...msg,
-        reply_markup: buildHomeReplyKeyboard({
-          lang,
-          isAdmin,
-          canCreate: Boolean(settings.allowNewBots && quotaAfterPay.canCreate),
-        }),
+        ...richMessage().quote(i18n.t('core:errors.rate_limited', {}, lang)).build(),
       });
       return;
     }
   }
+
+  const navCtx = {
+    chatId,
+    userId,
+    lang,
+    isAdmin,
+    navigation: navigationManager,
+    update: ctx?.update,
+  };
 
   // Out-of-activity global service message: Managed Bot Created!
   if (message.managed_bot_created?.bot) {
@@ -128,12 +132,20 @@ export default async function handleMessage(message, ctx) {
       canCreate: Boolean(settings.allowNewBots && quotaAfterCreate.canCreate),
     });
 
-    if (!res.ok && res.reason === 'LIMIT_REACHED') {
-      await api.sendMessage({
-        chat_id: chatId,
-        ...richMessage().quote(i18n.t('manager:create.limit_reached', { max: res.max }, lang)).build(),
-        reply_markup: homeRk,
-      });
+    if (!res.ok) {
+      if (res.reason === 'LIMIT_REACHED') {
+        await api.sendMessage({
+          chat_id: chatId,
+          ...richMessage().quote(i18n.t('manager:create.limit_reached', { max: res.max }, lang)).build(),
+          reply_markup: homeRk,
+        });
+      } else if (res.reason === 'NEW_BOTS_DISABLED') {
+        await api.sendMessage({
+          chat_id: chatId,
+          ...richMessage().quote(i18n.t('manager:create.disabled', {}, lang)).build(),
+          reply_markup: homeRk,
+        });
+      }
       return;
     }
 
