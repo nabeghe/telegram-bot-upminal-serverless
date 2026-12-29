@@ -28,20 +28,11 @@ export class HelpActivity extends Activity {
         .build();
 
       const kb = inlineKeyboard();
-      for (let i = 0; i < HELP_SECTIONS.length; i += 2) {
-        const first = HELP_SECTIONS[i];
-        const second = HELP_SECTIONS[i + 1];
+      for (const sec of HELP_SECTIONS) {
         kb.button(
-          `${first.icon} ${i18n.t(`manager:help.sec_${first.id}_btn`, {}, lang)}`,
-          `help:sec:${first.id}`,
-        );
-        if (second) {
-          kb.button(
-            `${second.icon} ${i18n.t(`manager:help.sec_${second.id}_btn`, {}, lang)}`,
-            `help:sec:${second.id}`,
-          );
-        }
-        kb.row();
+          `${sec.icon} ${i18n.t(`manager:help.sec_${sec.id}_btn`, {}, lang)}`,
+          `help:sec:${sec.id}`,
+        ).row();
       }
 
       return { ...msg, keyboard: kb.buildRows() };
