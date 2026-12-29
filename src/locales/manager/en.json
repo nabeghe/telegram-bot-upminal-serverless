@@ -1,7 +1,7 @@
 {
   "home": {
     "title": "Welcome to {bot_name}",
-    "subtitle": "Create and manage your own Telegram File Uploader Bot in seconds — no VPS, no @BotFather token juggling.",
+    "subtitle": "Create and manage your own Telegram File Uploader Bot in seconds — no server or technical setup required.",
     "stats_bots": "Your Bots",
     "stats_files": "Total Files",
     "stats_downloads": "Total Downloads",
@@ -216,7 +216,7 @@
     "btn_index": "📚 Index",
     "sec_start_btn": "Quick Start & Bots",
     "sec_start_title": "Quick Start & Creating Bots",
-    "sec_start_body": "• Tap <b>➕ Create New Uploader Bot</b> from the main menu.\n• Telegram's native dialog opens so your bot is created and linked automatically — no <b>@BotFather</b> token juggling and no VPS required.\n• You can optionally set a suggested name and username before creating.\n• From each bot's dashboard you can <b>Pause/Resume</b>, <b>Rotate Token</b>, or <b>Delete while archiving files & keeping vaults</b>.",
+    "sec_start_body": "• Tap <b>➕ Create New Uploader Bot</b> from the main menu.\n• Telegram's native dialog opens so your uploader bot is created and connected automatically in seconds — no server or technical setup needed.\n• You can optionally set a suggested name and username before creating.\n• From each bot's dashboard you can <b>Pause/Resume</b>, <b>Rotate Token</b>, or <b>Delete while archiving files & keeping vaults</b>.",
     "sec_vaults_btn": "File Vaults",
     "sec_vaults_title": "Vault Channels & Independent Vaults",
     "sec_vaults_body": "• Every uploader bot needs at least <b>one private Vault channel</b> to store and deliver files.\n• Use the 1-tap «Add Bot as Channel Admin» button with <b>Post Messages</b> enabled, then send the channel ID, @username, or a forwarded message from that channel.\n• Add <b>multiple vaults</b> per bot for automatic replication and failover if one channel ever becomes unavailable.\n• All vaults are saved independently under <b>🗄 My Vaults</b> — if a bot is ever replaced or banned, attach the same vault to a new bot and adopt its files in 1 tap.",
