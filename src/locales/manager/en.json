@@ -162,7 +162,7 @@
     "desc": "End users must join these channels/groups before downloading files.",
     "empty": "No force-join channels configured.",
     "btn_add": "➕ Add Force-Join Channel",
-    "ask_chat": "Send the channel/group numeric ID (-100...) or @username (@{username} must be an admin):",
+    "ask_chat": "To add a Force-Join channel (@{username} must be an admin in the channel), send one of the following:\n● A <b>forwarded message</b> from that channel\n● Numeric channel/group ID (e.g. <code>-1001234567890</code> — you can get it from @ShowChatIdBot)\n● Or a public channel @username (e.g. <code>@my_channel</code>)",
     "ask_title": "Send the button display title:",
     "ask_link": "Send the channel/group invite link (https://t.me/...):",
     "ask_apply_on": "Where should this force-join channel be enforced?",
@@ -183,7 +183,7 @@
     "empty": "Only you (the bot owner) can upload files right now.",
     "btn_add": "➕ Add Uploader Admin",
     "btn_pick_user": "👤 Pick User from Telegram",
-    "ask_user_id": "Add an uploader admin using any of these methods:\n1. Tap «👤 Pick User from Telegram» on the keyboard below.\n2. Forward a message from the target user.\n3. Send their numeric Telegram User ID or @username.",
+    "ask_user_id": "Add an uploader admin using any of these methods:\n1. Tap «👤 Pick User from Telegram» on the keyboard below.\n2. Forward a message from the target user.\n3. Send their numeric Telegram User ID or @username (you can get a user's numeric ID using @ShowChatIdBot).",
     "user_not_found": "⚠️ Could not identify that user. Please use «👤 Pick User from Telegram» or send a valid numeric User ID.",
     "added_ok": "✅ {user_id} has been added as an uploader admin.",
     "btn_remove": "🗑 Remove Admin"

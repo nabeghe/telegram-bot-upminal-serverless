@@ -17,7 +17,7 @@ description: Covers the redesigned React 19 + Tailwind CSS v4 Admin Mini App (Ho
 ## Sections
 1. **Main Menu (Home Hub)**: Live KPI overview + section cards.
 2. **Live Jobs & Cache Monitor**: 5s live auto-refresh of Poller, Watchdog, Auto-Delete worker heartbeats, scheduled deletions queue, Stars revenue, manual Run Cleanup / Wake Poller / Purge Done triggers, and 1-tap Force-Join cache clearing (`global` / `bot` / `all`).
-3. **Broadcast (Admin-Only)**: Target Manager Bot, a specific Managed Bot (dropdown with reachable user counts), or all active Managed Bots via `runBroadcast`, with live progress & cancel controls.
+3. **Broadcast Studio (Admin-Only)**: Runs on an isolated `runBroadcast` background task with per-job `kv` locks (completely independent of auto-deletions & Poller). Supports target selection (Manager Bot / specific Managed Bot / all active Managed Bots), Chat Type multi-select (`private`/`group`/`supergroup`/`channel`), Language filter, Excluded Chat IDs, Text (`sendMessage`) & Copy Message (`copyMessage` with optional `t.me/c/` link parser & caption override), multi-row Inline Keyboard button builder (`url` / `copy_text` + styles) for all modes, 1-click Test Preview to self, live 3s auto-refreshing progress, and full **Pause / Resume / Stop / Delete** lifecycle controls.
 4. **Global Sponsor Force-Join**: CRUD for sponsor channels (`real_check` via Manager Bot `api.getChatMember` by default + `soft_once` / `soft_cooldown`, `applyOn: both|uploader|relay`, impression cap).
 5. **Managed Bots**: Search & paginate all user bots (`role`, reachable users, files, downloads), suspend/unsuspend, or delete.
 6. **Users**: Search & paginate Manager Bot users (`active`/`blocked`/`banned`), toggle ban, and grant extra bot slots (`+1`).

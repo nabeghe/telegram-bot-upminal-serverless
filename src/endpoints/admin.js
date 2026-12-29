@@ -1,4 +1,4 @@
-import { db, kv, tasks, EndpointError } from 'sdk';
+import { db, api, kv, tasks, EndpointError } from 'sdk';
 import { eq, and, desc, asc, sql } from 'sdk/db';
 import {
   chats,
@@ -25,6 +25,13 @@ import {
 import { adminManager, ALL_ADMIN_PERMISSIONS } from '../core/auth/AdminManager.js';
 import { platformSettingsService } from '../core/settings/PlatformSettings.js';
 import { deleteManagedBotCascade } from '../services/ManagedBotService.js';
+import { BotApiClient } from '../core/telegram/BotApiClient.js';
+import {
+  normalizeBroadcastFilters,
+  normalizeBroadcastOptions,
+  buildRecipientWhereConditions,
+  deliverBroadcastMessage,
+} from '../services/BroadcastService.js';
 
 function timingSafeEqualStr(a, b) {
   const sa = String(a || '');
@@ -401,21 +408,25 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
 
     case 'listBroadcastTargets': {
       await requirePerm(callerId, 'settings.manage');
-      const [managerReachable, allBots, jobs] = await Promise.all([
-        db.$count(chats, and(eq(chats.type, 'private'), eq(chats.status, 'active'), eq(chats.isBanned, false))),
-        db
-          .select({
-            botId: managedBots.botId,
-            username: managedBots.username,
-            firstName: managedBots.firstName,
-            role: managedBots.role,
-            status: managedBots.status,
-          })
-          .from(managedBots)
-          .orderBy(desc(managedBots.createdAt))
-          .all(),
-        db.select().from(broadcastJobs).orderBy(desc(broadcastJobs.id)).limit(20).all(),
-      ]);
+      const [managerReachable, managerGroups, managerSupergroups, managerChannels, allBots, jobs] =
+        await Promise.all([
+          db.$count(chats, and(eq(chats.type, 'private'), eq(chats.status, 'active'), eq(chats.isBanned, false))),
+          db.$count(chats, and(eq(chats.type, 'group'), eq(chats.status, 'active'), eq(chats.isBanned, false))),
+          db.$count(chats, and(eq(chats.type, 'supergroup'), eq(chats.status, 'active'), eq(chats.isBanned, false))),
+          db.$count(chats, and(eq(chats.type, 'channel'), eq(chats.status, 'active'), eq(chats.isBanned, false))),
+          db
+            .select({
+              botId: managedBots.botId,
+              username: managedBots.username,
+              firstName: managedBots.firstName,
+              role: managedBots.role,
+              status: managedBots.status,
+            })
+            .from(managedBots)
+            .orderBy(desc(managedBots.createdAt))
+            .all(),
+          db.select().from(broadcastJobs).orderBy(desc(broadcastJobs.id)).limit(30).all(),
+        ]);
 
       let allBotsReachableTotal = 0;
       const botsWithCounts = [];
@@ -435,10 +446,92 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
 
       return {
         managerReachable,
+        managerByType: {
+          private: managerReachable,
+          group: managerGroups,
+          supergroup: managerSupergroups,
+          channel: managerChannels,
+        },
         allBotsReachableTotal,
         bots: botsWithCounts,
         jobs,
+        nowSec: Math.floor(Date.now() / 1000),
       };
+    }
+
+    case 'estimateBroadcast': {
+      await requirePerm(callerId, 'settings.manage');
+      const targetType = ['manager', 'single_bot', 'all_bots'].includes(payload.targetType)
+        ? payload.targetType
+        : 'manager';
+      const targetBotId = targetType === 'single_bot' ? Number(payload.targetBotId) : null;
+      const filters = normalizeBroadcastFilters(payload.filters || {});
+      if (targetType === 'single_bot' && !targetBotId) {
+        return { totalRecipients: 0, excludedCount: filters.excludeChatIds.length };
+      }
+
+      const targetTable = targetType === 'manager' ? chats : botChats;
+      const conditions = buildRecipientWhereConditions(targetTable, {
+        targetType,
+        targetBotId,
+        filters,
+      });
+      const totalRecipients = await db.$count(targetTable, and(...conditions));
+      return {
+        totalRecipients,
+        excludedCount: filters.excludeChatIds.length,
+      };
+    }
+
+    case 'previewBroadcast': {
+      await requirePerm(callerId, 'settings.manage');
+      const targetType = ['manager', 'single_bot', 'all_bots'].includes(payload.targetType)
+        ? payload.targetType
+        : 'manager';
+      const targetBotId = targetType === 'single_bot' ? Number(payload.targetBotId) : null;
+      const mode = payload.mode === 'copy' ? 'copy' : 'text';
+      const text = String(payload.text || '').trim();
+      const sourceChatId = Number(payload.sourceChatId || 0);
+      const sourceMessageId = Number(payload.sourceMessageId || 0);
+      const options = normalizeBroadcastOptions(payload.options || {});
+
+      if (mode === 'text' && !text) {
+        throw new EndpointError('Broadcast message text is required', { code: 'INVALID_INPUT' });
+      }
+      if (mode === 'copy' && (!sourceChatId || !sourceMessageId)) {
+        throw new EndpointError('sourceChatId and sourceMessageId are required for copyMessage', {
+          code: 'INVALID_INPUT',
+        });
+      }
+
+      let sender = api;
+      if (targetType === 'single_bot') {
+        if (!targetBotId) {
+          throw new EndpointError('targetBotId is required for single_bot preview', { code: 'INVALID_INPUT' });
+        }
+        const bot = await db.select().from(managedBots).where(eq(managedBots.botId, targetBotId)).get();
+        if (!bot || !bot.token) {
+          throw new EndpointError('Target bot not found or unavailable', { code: 'NOT_FOUND' });
+        }
+        sender = new BotApiClient(bot.token);
+      }
+
+      try {
+        await deliverBroadcastMessage(sender, callerId, {
+          mode,
+          text: text.slice(0, 4000),
+          sourceChatId,
+          sourceMessageId,
+          options,
+        });
+      } catch (err) {
+        throw new EndpointError(
+          `Preview failed: ${err?.description || err?.message || 'Telegram API error'}`,
+          { code: 'PREVIEW_FAILED' },
+        );
+      }
+
+      return { ok: true, sentTo: callerId };
     }
 
     case 'startBroadcast': {
@@ -447,41 +540,44 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
         ? payload.targetType
         : 'manager';
       const targetBotId = targetType === 'single_bot' ? Number(payload.targetBotId) : null;
+      const mode = payload.mode === 'copy' ? 'copy' : 'text';
       const text = String(payload.text || '').trim();
-      if (!text) throw new EndpointError('Broadcast message text is required', { code: 'INVALID_INPUT' });
+      const sourceChatId = mode === 'copy' ? Number(payload.sourceChatId || 0) : null;
+      const sourceMessageId = mode === 'copy' ? Number(payload.sourceMessageId || 0) : null;
+      const filters = normalizeBroadcastFilters(payload.filters || {});
+      const options = normalizeBroadcastOptions(payload.options || {});
+
+      if (mode === 'text' && !text) {
+        throw new EndpointError('Broadcast message text is required', { code: 'INVALID_INPUT' });
+      }
+      if (mode === 'copy' && (!sourceChatId || !sourceMessageId)) {
+        throw new EndpointError('sourceChatId and sourceMessageId are required for copyMessage', {
+          code: 'INVALID_INPUT',
+        });
+      }
       if (targetType === 'single_bot' && !targetBotId) {
         throw new EndpointError('targetBotId is required for single_bot broadcast', { code: 'INVALID_INPUT' });
       }
 
-      let totalRecipients = 0;
-      if (targetType === 'manager') {
-        totalRecipients = await db.$count(
-          chats,
-          and(eq(chats.type, 'private'), eq(chats.status, 'active'), eq(chats.isBanned, false)),
-        );
-      } else if (targetType === 'single_bot') {
-        totalRecipients = await db.$count(
-          botChats,
-          and(
-            eq(botChats.botId, targetBotId),
-            eq(botChats.type, 'private'),
-            eq(botChats.status, 'active'),
-            eq(botChats.isBanned, false),
-          ),
-        );
-      } else {
-        totalRecipients = await db.$count(
-          botChats,
-          and(eq(botChats.type, 'private'), eq(botChats.status, 'active'), eq(botChats.isBanned, false)),
-        );
-      }
+      const targetTable = targetType === 'manager' ? chats : botChats;
+      const conditions = buildRecipientWhereConditions(targetTable, {
+        targetType,
+        targetBotId,
+        filters,
+      });
+      const totalRecipients = await db.$count(targetTable, and(...conditions));
 
       const inserted = await db
         .insert(broadcastJobs)
         .values({
           targetType,
           targetBotId,
-          text: text.slice(0, 4000),
+          mode,
+          text: mode === 'text' ? text.slice(0, 4000) : options.captionOverride || '',
+          sourceChatId,
+          sourceMessageId,
+          filters,
+          options,
           status: 'queued',
           totalRecipients,
           createdBy: callerId,
@@ -496,16 +592,65 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
       return { job };
     }
 
+    case 'pauseBroadcast': {
+      await requirePerm(callerId, 'settings.manage');
+      const jobId = Number(payload.jobId);
+      if (!jobId) throw new EndpointError('jobId required', { code: 'INVALID_INPUT' });
+      const job = await db.select().from(broadcastJobs).where(eq(broadcastJobs.id, jobId)).get();
+      if (!job) throw new EndpointError('Broadcast job not found', { code: 'NOT_FOUND' });
+      if (!['queued', 'running'].includes(job.status)) {
+        return { paused: false, status: job.status };
+      }
+      await db
+        .update(broadcastJobs)
+        .set({ status: 'paused', updatedAt: new Date() })
+        .where(eq(broadcastJobs.id, jobId))
+        .run();
+      return { paused: true, jobId };
+    }
+
+    case 'resumeBroadcast': {
+      await requirePerm(callerId, 'settings.manage');
+      const jobId = Number(payload.jobId);
+      if (!jobId) throw new EndpointError('jobId required', { code: 'INVALID_INPUT' });
+      const job = await db.select().from(broadcastJobs).where(eq(broadcastJobs.id, jobId)).get();
+      if (!job) throw new EndpointError('Broadcast job not found', { code: 'NOT_FOUND' });
+      if (job.status !== 'paused') {
+        throw new EndpointError('Only paused broadcast jobs can be resumed', { code: 'INVALID_STATE' });
+      }
+      await db
+        .update(broadcastJobs)
+        .set({ status: 'queued', updatedAt: new Date() })
+        .where(eq(broadcastJobs.id, jobId))
+        .run();
+      await kv.delete(`broadcast:lock:${jobId}`).catch(() => {});
+      await tasks.enqueue('runBroadcast', { jobId }, { delay: 1 });
+      return { resumed: true, jobId };
+    }
+
     case 'cancelBroadcast': {
       await requirePerm(callerId, 'settings.manage');
       const jobId = Number(payload.jobId);
       if (!jobId) throw new EndpointError('jobId required', { code: 'INVALID_INPUT' });
       await db
         .update(broadcastJobs)
-        .set({ status: 'cancelled', updatedAt: new Date() })
+        .set({
+          status: 'cancelled',
+          finishedAt: Math.floor(Date.now() / 1000),
+          updatedAt: new Date(),
+        })
         .where(eq(broadcastJobs.id, jobId))
         .run();
       return { cancelled: jobId };
+    }
+
+    case 'deleteBroadcast': {
+      await requirePerm(callerId, 'settings.manage');
+      const jobId = Number(payload.jobId);
+      if (!jobId) throw new EndpointError('jobId required', { code: 'INVALID_INPUT' });
+      await db.delete(broadcastJobs).where(eq(broadcastJobs.id, jobId)).run();
+      await kv.delete(`broadcast:lock:${jobId}`).catch(() => {});
+      return { deleted: jobId };
     }
 
     case 'toggleUserBan': {

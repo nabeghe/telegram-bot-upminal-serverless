@@ -1,137 +1,720 @@
-import React from 'react';
-import { Send, XCircle } from 'lucide-react';
-import { Panel, StatusBadge, EmptyState, INPUT_CLS, BTN_PRIMARY } from '../components/ui.jsx';
+import React, { useMemo, useState } from 'react';
+import {
+  Send,
+  Copy,
+  FileText,
+  Plus,
+  Trash2,
+  Pause,
+  Play,
+  Square,
+  Eye,
+  AlertTriangle,
+  Link2,
+} from 'lucide-react';
+import {
+  Panel,
+  StatusBadge,
+  EmptyState,
+  ToggleSwitch,
+  INPUT_CLS,
+  BTN_PRIMARY,
+  BTN_SECONDARY,
+} from '../components/ui.jsx';
+
+const CHAT_TYPES = [
+  { id: 'private', labelKey: 'chatPrivate' },
+  { id: 'group', labelKey: 'chatGroup' },
+  { id: 'supergroup', labelKey: 'chatSupergroup' },
+  { id: 'channel', labelKey: 'chatChannel' },
+];
+
+function parseTgMessageLink(link) {
+  const s = String(link || '').trim();
+  // Private supergroup/channel link: https://t.me/c/<internalId>/<msgId>
+  const priv = s.match(/t\.me\/c\/(\d+)\/(\d+)/i);
+  if (priv) {
+    return {
+      sourceChatId: `-100${priv[1]}`,
+      sourceMessageId: priv[2],
+    };
+  }
+  return null;
+}
+
+function countExcludedIds(raw) {
+  if (!raw) return 0;
+  const set = new Set();
+  for (const tok of String(raw).split(/[\s,;]+/)) {
+    if (/^-?\d+$/.test(tok.trim()) && tok.trim() !== '0') {
+      set.add(tok.trim());
+    }
+  }
+  return set.size;
+}
 
 export function BroadcastView({
   t,
   broadcastData,
   broadcastForm,
   setBroadcastForm,
+  estimatedRecipients,
+  estimating,
+  liveRefresh,
+  onToggleLive,
+  onPreviewBroadcast,
   onStartBroadcast,
+  onPauseBroadcast,
+  onResumeBroadcast,
   onCancelBroadcast,
+  onDeleteBroadcast,
 }) {
+  const [linkInput, setLinkInput] = useState('');
+  const [previewing, setPreviewing] = useState(false);
+
   const jobs = broadcastData.jobs || [];
+  const nowSec = broadcastData.nowSec || Math.floor(Date.now() / 1000);
+  const hasActiveJobs = jobs.some((j) => j.status === 'queued' || j.status === 'running');
+  const excludedCount = useMemo(
+    () => countExcludedIds(broadcastForm.excludeChatIdsText),
+    [broadcastForm.excludeChatIdsText],
+  );
+
+  const toggleChatType = (typeId) => {
+    setBroadcastForm((prev) => {
+      const current = prev.chatTypes || ['private'];
+      const exists = current.includes(typeId);
+      const next = exists ? current.filter((x) => x !== typeId) : [...current, typeId];
+      return { ...prev, chatTypes: next.length > 0 ? next : ['private'] };
+    });
+  };
+
+  // Inline keyboard row/button builders
+  const addButtonRow = () => {
+    setBroadcastForm((prev) => ({
+      ...prev,
+      buttons: [...(prev.buttons || []), [{ text: '', type: 'url', value: '', style: '' }]],
+    }));
+  };
+
+  const addButtonToRow = (rowIdx) => {
+    setBroadcastForm((prev) => {
+      const rows = [...(prev.buttons || [])];
+      if (!rows[rowIdx] || rows[rowIdx].length >= 4) return prev;
+      rows[rowIdx] = [...rows[rowIdx], { text: '', type: 'url', value: '', style: '' }];
+      return { ...prev, buttons: rows };
+    });
+  };
+
+  const updateButton = (rowIdx, btnIdx, patch) => {
+    setBroadcastForm((prev) => {
+      const rows = [...(prev.buttons || [])];
+      const row = [...(rows[rowIdx] || [])];
+      row[btnIdx] = { ...row[btnIdx], ...patch };
+      rows[rowIdx] = row;
+      return { ...prev, buttons: rows };
+    });
+  };
+
+  const removeButton = (rowIdx, btnIdx) => {
+    setBroadcastForm((prev) => {
+      const rows = [...(prev.buttons || [])];
+      const row = (rows[rowIdx] || []).filter((_, i) => i !== btnIdx);
+      if (row.length === 0) rows.splice(rowIdx, 1);
+      else rows[rowIdx] = row;
+      return { ...prev, buttons: rows };
+    });
+  };
+
+  const handleLinkPaste = (val) => {
+    setLinkInput(val);
+    const parsed = parseTgMessageLink(val);
+    if (parsed) {
+      setBroadcastForm((prev) => ({
+        ...prev,
+        sourceChatId: parsed.sourceChatId,
+        sourceMessageId: parsed.sourceMessageId,
+      }));
+    }
+  };
+
+  const handlePreviewClick = async () => {
+    setPreviewing(true);
+    try {
+      await onPreviewBroadcast();
+    } finally {
+      setPreviewing(false);
+    }
+  };
+
+  const isCopyMode = broadcastForm.mode === 'copy';
+  const buttons = broadcastForm.buttons || [];
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-      {/* Composer Panel */}
-      <div className="lg:col-span-5">
+      {/* Broadcast Composer */}
+      <div className="lg:col-span-6">
         <Panel title={t.broadcast.title} subtitle={t.broadcast.subtitle}>
-          <form onSubmit={onStartBroadcast} className="space-y-3">
-            <select
-              className={INPUT_CLS}
-              value={broadcastForm.targetType}
-              onChange={(e) => setBroadcastForm({ ...broadcastForm, targetType: e.target.value })}
-            >
-              <option value="manager">
-                {t.broadcast.targetManager} ({broadcastData.managerReachable} {t.broadcast.reachable})
-              </option>
-              <option value="all_bots">
-                {t.broadcast.targetAllBots} ({broadcastData.allBotsReachableTotal}{' '}
-                {t.broadcast.reachable})
-              </option>
-              <option value="single_bot">{t.broadcast.targetSingleBot}</option>
-            </select>
+          <form onSubmit={onStartBroadcast} className="space-y-4">
+            {/* Target & Audience */}
+            <div className="space-y-3 rounded-lg bg-[#0a0a0d] border border-white/[0.07] p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-zinc-300">
+                  {t.broadcast.targetSection}
+                </span>
+                <span className="text-xs font-mono tabular-nums px-2 py-0.5 rounded bg-white/[0.06] text-zinc-200">
+                  {t.broadcast.estimated}: {estimating ? '...' : estimatedRecipients}
+                </span>
+              </div>
 
-            {broadcastForm.targetType === 'single_bot' && (
-              <select
-                className={INPUT_CLS}
-                value={broadcastForm.targetBotId}
-                onChange={(e) =>
-                  setBroadcastForm({ ...broadcastForm, targetBotId: e.target.value })
-                }
-                required
-              >
-                <option value="">{t.broadcast.selectBot}</option>
-                {(broadcastData.bots || []).map((b) => (
-                  <option key={b.botId} value={b.botId}>
-                    @{b.username} — {b.reachableUsers} {t.broadcast.reachable} ({b.status})
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <select
+                  className={INPUT_CLS}
+                  value={broadcastForm.targetType}
+                  onChange={(e) =>
+                    setBroadcastForm({ ...broadcastForm, targetType: e.target.value })
+                  }
+                >
+                  <option value="manager">
+                    {t.broadcast.targetManager} ({broadcastData.managerReachable})
                   </option>
-                ))}
-              </select>
+                  <option value="all_bots">
+                    {t.broadcast.targetAllBots} ({broadcastData.allBotsReachableTotal})
+                  </option>
+                  <option value="single_bot">{t.broadcast.targetSingleBot}</option>
+                </select>
+
+                <select
+                  className={INPUT_CLS}
+                  value={broadcastForm.language}
+                  onChange={(e) =>
+                    setBroadcastForm({ ...broadcastForm, language: e.target.value })
+                  }
+                >
+                  <option value="all">{t.broadcast.langAll}</option>
+                  <option value="fa">{t.broadcast.langFa}</option>
+                  <option value="en">{t.broadcast.langEn}</option>
+                </select>
+              </div>
+
+              {broadcastForm.targetType === 'single_bot' && (
+                <select
+                  className={INPUT_CLS}
+                  value={broadcastForm.targetBotId}
+                  onChange={(e) =>
+                    setBroadcastForm({ ...broadcastForm, targetBotId: e.target.value })
+                  }
+                  required
+                >
+                  <option value="">{t.broadcast.selectBot}</option>
+                  {(broadcastData.bots || []).map((b) => (
+                    <option key={b.botId} value={b.botId}>
+                      @{b.username} — {b.reachableUsers} {t.broadcast.reachable} ({b.status})
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              {/* Chat Type Multi-Select */}
+              <div className="space-y-1.5">
+                <label className="block text-[11px] text-zinc-400">
+                  {t.broadcast.chatTypesLabel}
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {CHAT_TYPES.map((ct) => {
+                    const active = (broadcastForm.chatTypes || ['private']).includes(ct.id);
+                    const countHint =
+                      broadcastForm.targetType === 'manager' && broadcastData.managerByType
+                        ? broadcastData.managerByType[ct.id]
+                        : null;
+                    return (
+                      <button
+                        key={ct.id}
+                        type="button"
+                        onClick={() => toggleChatType(ct.id)}
+                        className={`min-h-[34px] px-2.5 py-1 rounded-md text-xs border transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+                          active
+                            ? 'bg-zinc-100 border-zinc-100 text-zinc-950 font-semibold'
+                            : 'bg-[#111114] border-white/[0.09] text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        <span>{t.broadcast[ct.labelKey]}</span>
+                        {countHint !== null && countHint !== undefined && (
+                          <span
+                            className={`text-[10px] font-mono tabular-nums ${
+                              active ? 'text-zinc-700' : 'text-zinc-500'
+                            }`}
+                          >
+                            {countHint}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Excluded / Ignored Chat IDs */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[11px] text-zinc-400">{t.broadcast.excludeLabel}</label>
+                  {excludedCount > 0 && (
+                    <span className="text-[11px] font-mono text-amber-300 tabular-nums">
+                      {excludedCount} {t.broadcast.excludeCount}
+                    </span>
+                  )}
+                </div>
+                <textarea
+                  rows="2"
+                  className={`${INPUT_CLS} font-mono text-xs`}
+                  placeholder={t.broadcast.excludePh}
+                  value={broadcastForm.excludeChatIdsText}
+                  onChange={(e) =>
+                    setBroadcastForm({ ...broadcastForm, excludeChatIdsText: e.target.value })
+                  }
+                />
+              </div>
+            </div>
+
+            {/* Content Mode Tabs */}
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-[#0a0a0d] border border-white/[0.07]">
+              <button
+                type="button"
+                onClick={() => setBroadcastForm({ ...broadcastForm, mode: 'text' })}
+                className={`min-h-[38px] rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                  !isCopyMode
+                    ? 'bg-zinc-100 text-zinc-950'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>{t.broadcast.modeText}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setBroadcastForm({ ...broadcastForm, mode: 'copy' })}
+                className={`min-h-[38px] rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                  isCopyMode
+                    ? 'bg-zinc-100 text-zinc-950'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>{t.broadcast.modeCopy}</span>
+              </button>
+            </div>
+
+            {/* Mode Content Inputs */}
+            {!isCopyMode ? (
+              <textarea
+                rows="4"
+                className={INPUT_CLS}
+                placeholder={t.broadcast.textPh}
+                value={broadcastForm.text}
+                onChange={(e) => setBroadcastForm({ ...broadcastForm, text: e.target.value })}
+                required
+              />
+            ) : (
+              <div className="space-y-2.5 rounded-lg bg-[#0a0a0d] border border-white/[0.07] p-3.5">
+                <p className="text-[11px] text-zinc-400 leading-relaxed">{t.broadcast.copyHint}</p>
+                <div className="flex items-center gap-2 rounded-lg bg-[#111114] border border-white/[0.09] px-3">
+                  <Link2 className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                  <input
+                    className="w-full min-h-[38px] bg-transparent text-xs text-zinc-100 placeholder:text-zinc-500 outline-none font-mono"
+                    placeholder={t.broadcast.copyLinkPh}
+                    value={linkInput}
+                    onChange={(e) => handleLinkPaste(e.target.value)}
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <input
+                    className={`${INPUT_CLS} font-mono`}
+                    placeholder={t.broadcast.sourceChatIdPh}
+                    value={broadcastForm.sourceChatId}
+                    onChange={(e) =>
+                      setBroadcastForm({ ...broadcastForm, sourceChatId: e.target.value })
+                    }
+                    required
+                  />
+                  <input
+                    type="number"
+                    min="1"
+                    className={`${INPUT_CLS} font-mono`}
+                    placeholder={t.broadcast.sourceMessageIdPh}
+                    value={broadcastForm.sourceMessageId}
+                    onChange={(e) =>
+                      setBroadcastForm({ ...broadcastForm, sourceMessageId: e.target.value })
+                    }
+                    required
+                  />
+                </div>
+                <textarea
+                  rows="2"
+                  className={INPUT_CLS}
+                  placeholder={t.broadcast.captionOverridePh}
+                  value={broadcastForm.captionOverride}
+                  onChange={(e) =>
+                    setBroadcastForm({ ...broadcastForm, captionOverride: e.target.value })
+                  }
+                />
+              </div>
             )}
 
-            <textarea
-              rows="5"
-              className={INPUT_CLS}
-              placeholder={t.broadcast.textPh}
-              value={broadcastForm.text}
-              onChange={(e) => setBroadcastForm({ ...broadcastForm, text: e.target.value })}
-              required
-            />
+            {/* Inline Keyboard Builder (All Modes) */}
+            <div className="space-y-2.5 rounded-lg bg-[#0a0a0d] border border-white/[0.07] p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-zinc-300">
+                  {t.broadcast.buttonsTitle}
+                </span>
+                <button
+                  type="button"
+                  onClick={addButtonRow}
+                  className="h-7 px-2.5 rounded-md bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{t.broadcast.addRow}</span>
+                </button>
+              </div>
 
-            <button type="submit" className={`w-full ${BTN_PRIMARY}`}>
-              <Send className="w-4 h-4" />
-              <span>{t.broadcast.send}</span>
-            </button>
+              {buttons.length > 0 && (
+                <div className="space-y-2.5">
+                  {buttons.map((row, rowIdx) => (
+                    <div
+                      key={rowIdx}
+                      className="rounded-lg bg-[#111114] border border-white/[0.07] p-2.5 space-y-2"
+                    >
+                      <div className="flex items-center justify-between text-[11px] text-zinc-500">
+                        <span className="font-mono">Row {rowIdx + 1}</span>
+                        {row.length < 4 && (
+                          <button
+                            type="button"
+                            onClick={() => addButtonToRow(rowIdx)}
+                            className="text-zinc-300 hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>{t.broadcast.addButton}</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {row.map((btn, btnIdx) => (
+                        <div
+                          key={btnIdx}
+                          className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center"
+                        >
+                          <input
+                            className={`${INPUT_CLS} sm:col-span-3 !min-h-[36px] text-xs`}
+                            placeholder={t.broadcast.btnTextPh}
+                            value={btn.text}
+                            onChange={(e) =>
+                              updateButton(rowIdx, btnIdx, { text: e.target.value })
+                            }
+                          />
+                          <select
+                            className={`${INPUT_CLS} sm:col-span-2 !min-h-[36px] text-xs !px-2`}
+                            value={btn.type}
+                            onChange={(e) =>
+                              updateButton(rowIdx, btnIdx, { type: e.target.value })
+                            }
+                          >
+                            <option value="url">{t.broadcast.btnTypeUrl}</option>
+                            <option value="copy_text">{t.broadcast.btnTypeCopy}</option>
+                          </select>
+                          <input
+                            className={`${INPUT_CLS} sm:col-span-4 !min-h-[36px] text-xs font-mono`}
+                            placeholder={
+                              btn.type === 'copy_text'
+                                ? t.broadcast.btnCopyPh
+                                : t.broadcast.btnUrlPh
+                            }
+                            value={btn.value}
+                            onChange={(e) =>
+                              updateButton(rowIdx, btnIdx, { value: e.target.value })
+                            }
+                          />
+                          <select
+                            className={`${INPUT_CLS} sm:col-span-2 !min-h-[36px] text-xs !px-2`}
+                            value={btn.style || ''}
+                            onChange={(e) =>
+                              updateButton(rowIdx, btnIdx, { style: e.target.value })
+                            }
+                          >
+                            <option value="">{t.broadcast.styleDefault}</option>
+                            <option value="primary">{t.broadcast.stylePrimary}</option>
+                            <option value="success">{t.broadcast.styleSuccess}</option>
+                            <option value="danger">{t.broadcast.styleDanger}</option>
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => removeButton(rowIdx, btnIdx)}
+                            className="sm:col-span-1 h-9 rounded-lg bg-red-500/12 hover:bg-red-500/20 border border-red-500/25 text-red-400 flex items-center justify-center cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Delivery Options */}
+            <div className="rounded-lg bg-[#0a0a0d] border border-white/[0.07] px-3.5 divide-y divide-white/[0.06]">
+              {!isCopyMode && (
+                <ToggleSwitch
+                  label={t.broadcast.optDisablePreview}
+                  checked={Boolean(broadcastForm.disablePreview)}
+                  onChange={(v) => setBroadcastForm({ ...broadcastForm, disablePreview: v })}
+                />
+              )}
+              <ToggleSwitch
+                label={t.broadcast.optSilent}
+                checked={Boolean(broadcastForm.disableNotification)}
+                onChange={(v) => setBroadcastForm({ ...broadcastForm, disableNotification: v })}
+              />
+              <ToggleSwitch
+                label={t.broadcast.optProtect}
+                checked={Boolean(broadcastForm.protectContent)}
+                onChange={(v) => setBroadcastForm({ ...broadcastForm, protectContent: v })}
+              />
+            </div>
+
+            {/* Submit & Preview Actions */}
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <button
+                type="button"
+                disabled={previewing}
+                onClick={handlePreviewClick}
+                className={`sm:w-auto ${BTN_SECONDARY}`}
+              >
+                <Eye className="w-4 h-4" />
+                <span>{t.broadcast.previewBtn}</span>
+              </button>
+              <button type="submit" className={`flex-1 ${BTN_PRIMARY}`}>
+                <Send className="w-4 h-4" />
+                <span>{t.broadcast.send}</span>
+              </button>
+            </div>
           </form>
         </Panel>
       </div>
 
-      {/* Jobs History Panel */}
-      <div className="lg:col-span-7">
-        <Panel title={t.broadcast.history}>
+      {/* Live Queue & Job Controls */}
+      <div className="lg:col-span-6">
+        <Panel
+          title={t.broadcast.history}
+          action={
+            <button
+              type="button"
+              onClick={onToggleLive}
+              className={`min-h-[32px] px-2.5 rounded-lg text-[11px] font-medium border inline-flex items-center gap-1.5 cursor-pointer ${
+                liveRefresh
+                  ? 'bg-emerald-500/12 border-emerald-500/30 text-emerald-300'
+                  : 'bg-[#0a0a0d] border-white/[0.09] text-zinc-400'
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  liveRefresh && hasActiveJobs
+                    ? 'bg-emerald-400 animate-pulse'
+                    : liveRefresh
+                      ? 'bg-emerald-400'
+                      : 'bg-zinc-600'
+                }`}
+              />
+              <span>{liveRefresh ? t.broadcast.liveOn : t.broadcast.liveOff}</span>
+            </button>
+          }
+        >
           {jobs.length === 0 ? (
             <EmptyState text={t.broadcast.empty} />
           ) : (
             <div className="space-y-3">
               {jobs.map((job) => {
+                const sent = Number(job.sentCount || 0);
+                const skipped = Number(job.skippedCount || 0);
+                const blocked = Number(job.blockedCount || 0);
+                const failed = Number(job.failedCount || 0);
+                const processed = sent + skipped + blocked + failed;
                 const total = Math.max(1, Number(job.totalRecipients || 0));
-                const processed =
-                  Number(job.sentCount || 0) +
-                  Number(job.blockedCount || 0) +
-                  Number(job.failedCount || 0);
-                const pct = Math.min(100, Math.round((processed / total) * 100));
+                const pct =
+                  job.status === 'done'
+                    ? 100
+                    : Math.min(100, Math.round((processed / total) * 100));
+
                 const tone =
-                  job.status === 'completed'
+                  job.status === 'done'
                     ? 'emerald'
                     : job.status === 'cancelled' || job.status === 'failed'
                       ? 'red'
-                      : 'amber';
+                      : job.status === 'paused'
+                        ? 'zinc'
+                        : 'amber';
+
+                const isRunning = job.status === 'queued' || job.status === 'running';
+                const isPaused = job.status === 'paused';
+
+                const elapsed =
+                  job.startedAt && (job.finishedAt || isRunning)
+                    ? Math.max(1, (job.finishedAt || nowSec) - Number(job.startedAt))
+                    : 0;
+                const rate = elapsed > 0 && processed > 0 ? (processed / elapsed).toFixed(1) : null;
+
+                const jobFilters = job.filters || {};
+                const jobOptions = job.options || {};
+                const btnCount = (jobOptions.buttons || []).reduce((acc, r) => acc + r.length, 0);
 
                 return (
                   <div
                     key={job.id}
-                    className="rounded-lg bg-[#0a0a0d] border border-white/[0.07] p-3.5 space-y-2.5"
+                    className="rounded-lg bg-[#0a0a0d] border border-white/[0.08] p-3.5 space-y-3"
                   >
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="font-semibold text-zinc-200 font-mono tabular-nums">
-                        #{job.id} • {job.targetType}
-                        {job.targetBotId ? ` (${job.targetBotId})` : ''}
-                      </span>
-                      <StatusBadge tone={tone}>{job.status}</StatusBadge>
-                    </div>
-
-                    <div className="text-xs text-zinc-400 line-clamp-2 leading-relaxed">
-                      {job.text}
-                    </div>
-
-                    {/* Progress bar */}
-                    <div className="h-1.5 w-full rounded-full bg-white/[0.06] overflow-hidden">
-                      <div
-                        className="h-full bg-zinc-200 transition-all duration-300"
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2 text-xs text-zinc-400 tabular-nums">
-                      <div className="flex items-center gap-3 font-mono text-[11px]">
-                        <span className="text-emerald-400">
-                          ✓ {job.sentCount}/{job.totalRecipients}
+                    {/* Header */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-semibold text-zinc-100 font-mono tabular-nums">
+                          #{job.id}
                         </span>
-                        <span className="text-zinc-500">blocked: {job.blockedCount}</span>
-                        <span className="text-red-400">err: {job.failedCount}</span>
+                        <StatusBadge tone="zinc">
+                          {job.mode === 'copy' ? 'COPY' : 'TEXT'}
+                        </StatusBadge>
+                        <span className="text-zinc-400 truncate">
+                          {job.targetType}
+                          {job.targetBotId ? ` (${job.targetBotId})` : ''}
+                        </span>
                       </div>
-                      {(job.status === 'queued' || job.status === 'running') && (
+                      <StatusBadge tone={tone} dot>
+                        {job.status}
+                      </StatusBadge>
+                    </div>
+
+                    {/* Preview Line */}
+                    <div className="text-xs text-zinc-400 line-clamp-2 leading-relaxed">
+                      {job.mode === 'copy'
+                        ? `copyMessage: chat ${job.sourceChatId} / msg #${job.sourceMessageId}${
+                            job.text ? ` — ${job.text}` : ''
+                          }`
+                        : job.text}
+                    </div>
+
+                    {/* Filter & Option Tags */}
+                    <div className="flex flex-wrap gap-1.5 text-[10px] font-mono text-zinc-400">
+                      {(jobFilters.chatTypes || ['private']).map((ct) => (
+                        <span
+                          key={ct}
+                          className="px-1.5 py-0.5 rounded bg-white/[0.05] border border-white/[0.06]"
+                        >
+                          {ct}
+                        </span>
+                      ))}
+                      {jobFilters.language && jobFilters.language !== 'all' && (
+                        <span className="px-1.5 py-0.5 rounded bg-white/[0.05] border border-white/[0.06]">
+                          lang:{jobFilters.language}
+                        </span>
+                      )}
+                      {(jobFilters.excludeChatIds || []).length > 0 && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20">
+                          ignore:{jobFilters.excludeChatIds.length}
+                        </span>
+                      )}
+                      {btnCount > 0 && (
+                        <span className="px-1.5 py-0.5 rounded bg-white/[0.05] border border-white/[0.06]">
+                          buttons:{btnCount}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Progress Bar */}
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-zinc-400">
+                        <span>
+                          {processed} / {job.totalRecipients || 0} ({pct}%)
+                        </span>
+                        {rate && (
+                          <span className="text-zinc-500">
+                            {rate} {t.broadcast.speed}
+                          </span>
+                        )}
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-white/[0.06] overflow-hidden">
+                        <div
+                          className={`h-full transition-all duration-300 ${
+                            job.status === 'done'
+                              ? 'bg-emerald-400'
+                              : job.status === 'cancelled' || job.status === 'failed'
+                                ? 'bg-red-400'
+                                : 'bg-zinc-200'
+                          }`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Counters */}
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono tabular-nums">
+                      <span className="text-emerald-400">
+                        {t.broadcast.sent}: {sent}
+                      </span>
+                      <span className="text-zinc-400">
+                        {t.broadcast.skipped}: {skipped}
+                      </span>
+                      <span className="text-amber-300">
+                        {t.broadcast.blocked}: {blocked}
+                      </span>
+                      <span className="text-red-400">
+                        {t.broadcast.failed}: {failed}
+                      </span>
+                    </div>
+
+                    {/* Last Error Callout */}
+                    {job.lastError && (
+                      <div className="rounded-md bg-red-500/10 border border-red-500/20 px-2.5 py-1.5 text-[11px] text-red-300 flex items-start gap-1.5">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                        <span className="break-all">{job.lastError}</span>
+                      </div>
+                    )}
+
+                    {/* Lifecycle Action Buttons */}
+                    <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1 border-t border-white/[0.06]">
+                      {isRunning && (
+                        <button
+                          type="button"
+                          onClick={() => onPauseBroadcast(job.id)}
+                          className="h-8 px-2.5 rounded-lg bg-amber-500/12 hover:bg-amber-500/20 border border-amber-500/25 text-amber-300 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Pause className="w-3.5 h-3.5" />
+                          <span>{t.broadcast.pause}</span>
+                        </button>
+                      )}
+                      {isPaused && (
+                        <button
+                          type="button"
+                          onClick={() => onResumeBroadcast(job.id)}
+                          className="h-8 px-2.5 rounded-lg bg-emerald-500/12 hover:bg-emerald-500/20 border border-emerald-500/25 text-emerald-300 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Play className="w-3.5 h-3.5" />
+                          <span>{t.broadcast.resume}</span>
+                        </button>
+                      )}
+                      {(isRunning || isPaused) && (
                         <button
                           type="button"
                           onClick={() => onCancelBroadcast(job.id)}
-                          className="text-red-400 hover:text-red-300 inline-flex items-center gap-1 font-medium cursor-pointer"
+                          className="h-8 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.09] text-zinc-200 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
                         >
-                          <XCircle className="w-3.5 h-3.5" />
+                          <Square className="w-3 h-3" />
                           <span>{t.broadcast.cancel}</span>
                         </button>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => onDeleteBroadcast(job.id)}
+                        className="h-8 px-2.5 rounded-lg bg-red-500/12 hover:bg-red-500/20 border border-red-500/25 text-red-400 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>{t.broadcast.delete}</span>
+                      </button>
                     </div>
                   </div>
                 );

@@ -44,14 +44,30 @@ export default function App() {
   const [usersMeta, setUsersMeta] = useState({ total: 0, page: 0, q: '' });
   const [broadcastData, setBroadcastData] = useState({
     managerReachable: 0,
+    managerByType: null,
     allBotsReachableTotal: 0,
     bots: [],
     jobs: [],
+    nowSec: 0,
   });
+  const [broadcastLiveRefresh, setBroadcastLiveRefresh] = useState(true);
+  const [estimatedRecipients, setEstimatedRecipients] = useState(0);
+  const [estimatingBroadcast, setEstimatingBroadcast] = useState(false);
   const [broadcastForm, setBroadcastForm] = useState({
     targetType: 'manager',
     targetBotId: '',
+    mode: 'text',
     text: '',
+    sourceChatId: '',
+    sourceMessageId: '',
+    captionOverride: '',
+    chatTypes: ['private'],
+    language: 'all',
+    excludeChatIdsText: '',
+    buttons: [],
+    disablePreview: true,
+    disableNotification: false,
+    protectContent: false,
   });
   const [resetStep, setResetStep] = useState(0);
   const [resetForm, setResetForm] = useState({ confirmPhrase: '', password: '' });
@@ -188,6 +204,51 @@ export default function App() {
     return () => clearInterval(timer);
   }, [tab, liveRefresh, loading, admin, loadTabData]);
 
+  // Live 3s auto-refresh on Broadcast tab while any job is queued/running
+  useEffect(() => {
+    if (tab !== 'broadcast' || !broadcastLiveRefresh || loading || !admin) return undefined;
+    const hasActive = (broadcastData.jobs || []).some(
+      (j) => j.status === 'queued' || j.status === 'running',
+    );
+    if (!hasActive) return undefined;
+    const timer = setInterval(() => loadTabData('broadcast'), 3000);
+    return () => clearInterval(timer);
+  }, [tab, broadcastLiveRefresh, broadcastData.jobs, loading, admin, loadTabData]);
+
+  // Debounced live recipient estimator for Broadcast Studio
+  useEffect(() => {
+    if (tab !== 'broadcast' || loading || !admin) return undefined;
+    const timer = setTimeout(async () => {
+      setEstimatingBroadcast(true);
+      try {
+        const res = await callAdminApi('estimateBroadcast', {
+          targetType: broadcastForm.targetType,
+          targetBotId: broadcastForm.targetBotId,
+          filters: {
+            chatTypes: broadcastForm.chatTypes,
+            language: broadcastForm.language,
+            excludeChatIds: broadcastForm.excludeChatIdsText,
+          },
+        });
+        setEstimatedRecipients(res.totalRecipients ?? 0);
+      } catch {
+        // ignore transient estimate errors
+      } finally {
+        setEstimatingBroadcast(false);
+      }
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [
+    tab,
+    loading,
+    admin,
+    broadcastForm.targetType,
+    broadcastForm.targetBotId,
+    broadcastForm.chatTypes,
+    broadcastForm.language,
+    broadcastForm.excludeChatIdsText,
+  ]);
+
   const handleAddSponsor = async (e) => {
     e.preventDefault();
     try {
@@ -309,12 +370,65 @@ export default function App() {
     }
   };
 
+  const buildBroadcastPayload = () => ({
+    targetType: broadcastForm.targetType,
+    targetBotId: broadcastForm.targetBotId,
+    mode: broadcastForm.mode,
+    text: broadcastForm.text,
+    sourceChatId: broadcastForm.sourceChatId,
+    sourceMessageId: broadcastForm.sourceMessageId,
+    filters: {
+      chatTypes: broadcastForm.chatTypes,
+      language: broadcastForm.language,
+      excludeChatIds: broadcastForm.excludeChatIdsText,
+    },
+    options: {
+      buttons: broadcastForm.buttons,
+      disablePreview: broadcastForm.disablePreview,
+      disableNotification: broadcastForm.disableNotification,
+      protectContent: broadcastForm.protectContent,
+      captionOverride: broadcastForm.captionOverride,
+    },
+  });
+
+  const handlePreviewBroadcast = async () => {
+    try {
+      await callAdminApi('previewBroadcast', buildBroadcastPayload());
+      notify(t.broadcast.previewSent);
+    } catch (err) {
+      notify(err.message);
+    }
+  };
+
   const handleStartBroadcast = async (e) => {
     e.preventDefault();
     try {
-      await callAdminApi('startBroadcast', broadcastForm);
-      setBroadcastForm((prev) => ({ ...prev, text: '' }));
+      await callAdminApi('startBroadcast', buildBroadcastPayload());
+      setBroadcastForm((prev) => ({
+        ...prev,
+        text: '',
+        sourceMessageId: '',
+        captionOverride: '',
+      }));
       notify('🚀 Broadcast queued');
+      loadTabData('broadcast');
+    } catch (err) {
+      notify(err.message);
+    }
+  };
+
+  const handlePauseBroadcast = async (jobId) => {
+    try {
+      await callAdminApi('pauseBroadcast', { jobId });
+      loadTabData('broadcast');
+    } catch (err) {
+      notify(err.message);
+    }
+  };
+
+  const handleResumeBroadcast = async (jobId) => {
+    try {
+      await callAdminApi('resumeBroadcast', { jobId });
       loadTabData('broadcast');
     } catch (err) {
       notify(err.message);
@@ -325,6 +439,18 @@ export default function App() {
     try {
       await callAdminApi('cancelBroadcast', { jobId });
       loadTabData('broadcast');
+    } catch (err) {
+      notify(err.message);
+    }
+  };
+
+  const handleDeleteBroadcast = async (jobId) => {
+    try {
+      await callAdminApi('deleteBroadcast', { jobId });
+      setBroadcastData((prev) => ({
+        ...prev,
+        jobs: (prev.jobs || []).filter((j) => j.id !== jobId),
+      }));
     } catch (err) {
       notify(err.message);
     }
@@ -507,8 +633,16 @@ export default function App() {
           broadcastData={broadcastData}
           broadcastForm={broadcastForm}
           setBroadcastForm={setBroadcastForm}
+          estimatedRecipients={estimatedRecipients}
+          estimating={estimatingBroadcast}
+          liveRefresh={broadcastLiveRefresh}
+          onToggleLive={() => setBroadcastLiveRefresh((v) => !v)}
+          onPreviewBroadcast={handlePreviewBroadcast}
           onStartBroadcast={handleStartBroadcast}
+          onPauseBroadcast={handlePauseBroadcast}
+          onResumeBroadcast={handleResumeBroadcast}
           onCancelBroadcast={handleCancelBroadcast}
+          onDeleteBroadcast={handleDeleteBroadcast}
         />
       )}
 

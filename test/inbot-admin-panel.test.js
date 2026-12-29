@@ -8,6 +8,7 @@ import {
   BOT_ADMIN_PERMISSIONS,
 } from '../src/core/auth/BotAdminPermissions.js';
 import { InBotAdminPanel } from '../src/uploader/InBotAdminPanel.js';
+import { i18n } from '../src/core/i18n/I18n.js';
 
 describe('BotAdminPermissions & InBotAdminPanel', () => {
   beforeEach(() => {
@@ -239,5 +240,76 @@ describe('BotAdminPermissions & InBotAdminPanel', () => {
 
     expect(storedPerms).toContain('delete_files');
     expect(editMessageText).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows Force-Join and Global Settings on owner Home menu and handles 10-60s auto-delete + protectContent toggles', async () => {
+    const panel = new InBotAdminPanel();
+    const sendMessage = vi.fn(async () => ({ message_id: 1 }));
+    const ownerAccess = {
+      isOwner: true,
+      isAdmin: true,
+      isActive: true,
+      permissions: new Set(BOT_ADMIN_PERMISSIONS),
+    };
+
+    await panel.renderHome({
+      bot: { botId: 10, username: 'test_bot', ownerUserId: 100 },
+      client: { sendMessage },
+      chatId: 100,
+      lang: 'fa',
+      access: ownerAccess,
+    });
+
+    const homeCbs = sendMessage.mock.calls[0][0].reply_markup.inline_keyboard
+      .flat()
+      .map((b) => b.callback_data);
+    expect(homeCbs).toContain('adm:fj:list');
+    expect(homeCbs).toContain('adm:settings');
+
+    // Test setting 45s auto-delete and toggling global protectContent
+    let storedSettings = { autoDeleteSeconds: 0, protectContent: false };
+    db.select.mockReturnValue({
+      from: () => ({
+        where: () => ({
+          get: async () => ({ botId: 10, username: 'test_bot', settings: storedSettings }),
+        }),
+        all: async () => [],
+      }),
+    });
+    db.update.mockReturnValue({
+      set: (patch) => {
+        if (patch.settings) storedSettings = patch.settings;
+        return { where: () => ({ run: async () => ({}) }) };
+      },
+    });
+
+    const editMessageText = vi.fn(async () => ({}));
+    const answerCallbackQuery = vi.fn(async () => ({}));
+    const botObj = { botId: 10, username: 'test_bot', ownerUserId: 100, settings: storedSettings };
+
+    await panel.handleCallback({
+      bot: botObj,
+      client: { editMessageText, answerCallbackQuery },
+      callbackQuery: { id: 'cb3', data: 'adm:settings:set_del:45', message: { chat: { id: 100 }, message_id: 20 } },
+      access: ownerAccess,
+      lang: 'fa',
+    });
+    expect(storedSettings.autoDeleteSeconds).toBe(45);
+
+    await panel.handleCallback({
+      bot: botObj,
+      client: { editMessageText, answerCallbackQuery },
+      callbackQuery: { id: 'cb4', data: 'adm:settings:toggle_protect', message: { chat: { id: 100 }, message_id: 20 } },
+      access: ownerAccess,
+      lang: 'fa',
+    });
+    expect(storedSettings.protectContent).toBe(true);
+  });
+
+  it('mentions @ShowChatIdBot in admin-add prompts for both fa and en locales', () => {
+    expect(i18n.t('manager:bot_admins.ask_user_id', {}, 'fa')).toContain('@ShowChatIdBot');
+    expect(i18n.t('manager:bot_admins.ask_user_id', {}, 'en')).toContain('@ShowChatIdBot');
+    expect(i18n.t('manager:force_join.ask_chat', { username: 'b' }, 'fa')).toContain('@ShowChatIdBot');
+    expect(i18n.t('manager:force_join.ask_chat', { username: 'b' }, 'en')).toContain('@ShowChatIdBot');
   });
 });

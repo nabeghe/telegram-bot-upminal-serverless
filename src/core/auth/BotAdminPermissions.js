@@ -6,6 +6,8 @@ export const BOT_ADMIN_PERMISSIONS = [
   'upload',
   'files',
   'delete_files',
+  'force_join',
+  'settings',
   'stats',
   'admins',
 ];
@@ -16,6 +18,8 @@ export const BOT_ADMIN_PERM_ICONS = {
   upload: '📤',
   files: '📁',
   delete_files: '🗑',
+  force_join: '📢',
+  settings: '⚙️',
   stats: '📊',
   admins: '👮',
 };

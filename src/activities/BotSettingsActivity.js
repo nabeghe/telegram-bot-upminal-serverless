@@ -34,12 +34,31 @@ export class BotSettingsActivity extends Activity {
     if (!bot) return { ...richMessage().text(i18n.t('core:errors.unknown_action', {}, lang)).build(), keyboard: [] };
 
     if (this.state.step === 'auto_delete') {
+      const platform = await platformSettingsService.getAll();
+      const merged = mergeBotSettings(bot.settings, platform);
+      const cur = Number(merged.autoDeleteSeconds || 0);
+      const kb = inlineKeyboard();
+      for (const sec of [10, 15, 20]) {
+        kb.button(`${cur === sec ? '✅ ' : ''}${sec}s`, `bset:set_del:${sec}`, cur === sec ? { style: 'success' } : {});
+      }
+      kb.row();
+      for (const sec of [30, 45, 60]) {
+        kb.button(`${cur === sec ? '✅ ' : ''}${sec}s`, `bset:set_del:${sec}`, cur === sec ? { style: 'success' } : {});
+      }
+      kb.row()
+        .button(
+          `${cur === 0 ? '✅ ' : ''}${i18n.t('manager:settings.disabled_val', {}, lang)}`,
+          'bset:set_del:0',
+          cur === 0 ? { style: 'danger' } : {},
+        )
+        .button(i18n.t('core:nav.cancel', {}, lang), 'bset:cancel')
+        .row();
       return {
         ...richMessage()
           .header('⏱', i18n.t('manager:settings.btn_auto_delete', {}, lang))
           .quote(i18n.t('manager:settings.ask_auto_delete', {}, lang))
           .build(),
-        keyboard: [],
+        keyboard: kb.buildRows(),
       };
     }
 
@@ -188,6 +207,22 @@ export class BotSettingsActivity extends Activity {
     }
     if (data === 'bset:auto_delete') {
       await ctx.navigation.updateState(ctx.chatId, { step: 'auto_delete' });
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
+    if (data.startsWith('bset:set_del:')) {
+      const bot = await this._loadBot(ctx);
+      if (!bot) return false;
+      const sec = Math.max(0, Math.min(86400 * 7, Math.floor(Number(data.split(':')[2] || 0))));
+      const current = bot.settings && typeof bot.settings === 'object' ? { ...bot.settings } : {};
+      if (sec > 0) current.lastAutoDeleteSeconds = sec;
+      current.autoDeleteSeconds = sec;
+      await db
+        .update(managedBots)
+        .set({ settings: current, updatedAt: new Date() })
+        .where(eq(managedBots.botId, bot.botId))
+        .run();
+      await ctx.navigation.updateState(ctx.chatId, { step: null });
       await ctx.navigation.rerender(ctx.chatId, ctx);
       return true;
     }

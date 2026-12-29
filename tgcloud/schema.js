@@ -358,13 +358,22 @@ export const broadcastJobs = table('broadcast_jobs', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   targetType: text('target_type').notNull(), // 'manager' | 'single_bot' | 'all_bots'
   targetBotId: integer('target_bot_id'), // set when targetType === 'single_bot'
-  text: text('text').notNull(),
-  status: text('status').default('queued'), // 'queued' | 'running' | 'done' | 'cancelled'
+  mode: text('mode').default('text'), // 'text' | 'copy'
+  text: text('text').default(''),
+  sourceChatId: integer('source_chat_id'), // for copyMessage
+  sourceMessageId: integer('source_message_id'), // for copyMessage
+  filters: json('filters'), // { chatTypes: ['private'], language: 'all'|'fa'|'en', excludeChatIds: number[] }
+  options: json('options'), // { buttons: ButtonRow[], disablePreview, disableNotification, protectContent, captionOverride }
+  status: text('status').default('queued'), // 'queued' | 'running' | 'paused' | 'done' | 'cancelled' | 'failed'
   totalRecipients: integer('total_recipients').default(0),
   sentCount: integer('sent_count').default(0),
+  skippedCount: integer('skipped_count').default(0),
   failedCount: integer('failed_count').default(0),
   blockedCount: integer('blocked_count').default(0),
   cursorRowId: integer('cursor_row_id').default(0),
+  lastError: text('last_error'),
+  startedAt: integer('started_at'), // unix seconds
+  finishedAt: integer('finished_at'), // unix seconds
   createdBy: integer('created_by').default(0),
   createdAt: integer('created_at', { mode: 'timestamp' }).default(sql`(unixepoch())`),
   updatedAt: integer('updated_at', { mode: 'timestamp' }).default(sql`(unixepoch())`),

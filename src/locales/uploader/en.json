@@ -58,6 +58,8 @@
     "upload": "Upload Files & Packs",
     "files": "Manage & Edit Files",
     "delete_files": "Delete Files & Packs",
+    "force_join": "Manage Force-Join",
+    "settings": "Global Bot Settings",
     "stats": "View Bot Statistics",
     "admins": "Manage Sub-Admins"
   },
@@ -70,6 +72,8 @@
     "btn_wizard": "🎛 Guided Upload",
     "btn_files": "📁 Files & Packs",
     "btn_search": "🔍 Search by Link",
+    "btn_force_join": "📢 Force-Join",
+    "btn_settings": "⚙️ Bot Settings",
     "btn_admins": "👮 Sub-Admins",
     "btn_stats": "📊 Bot Stats",
     "btn_home": "🏠 Panel Menu",
@@ -96,7 +100,17 @@
     "btn_admin_enable": "▶️ Re-enable Admin",
     "preset_uploader": "📤 Uploader Only",
     "preset_full": "🔓 Full Access",
-    "stats_title": "Live Stats — @{username}"
+    "stats_title": "Live Stats — @{username}",
+    "settings_title": "Global Settings — @{username}",
+    "settings_desc": "These defaults apply to <b>all files and packs</b> on this bot (unless overridden per item in Guided Upload).",
+    "btn_messages": "✏️ Custom Bot Messages",
+    "messages_title": "Custom Messages — @{username}",
+    "messages_desc": "Tap any message below to customize it (send <code>reset</code> to restore default).",
+    "autodel_title": "Global Auto-Delete Timer",
+    "autodel_desc": "Pick a preset below (10s–60s) or send any custom number of seconds (0 = disabled):",
+    "btn_add_bot_channel": "➕ Add @{username} as Channel Admin",
+    "fj_use_suggested": "✅ Use Title: {title}",
+    "fj_use_public_link": "🔗 Use Public Link: @{username}"
   },
   "wiz": {
     "step_media_title": "Guided Upload — Step 1 of 8",
