@@ -1,20 +1,25 @@
 @import "tailwindcss";
 @import "@fontsource/vazirmatn/400.css";
+@import "@fontsource/vazirmatn/500.css";
 @import "@fontsource/vazirmatn/600.css";
 @import "@fontsource/vazirmatn/700.css";
 @import "@fontsource/inter/400.css";
+@import "@fontsource/inter/500.css";
 @import "@fontsource/inter/600.css";
 @import "@fontsource/inter/700.css";
 
 :root {
-  --app-bg: var(--tg-theme-bg-color, #0b1120);
-  --app-surface: var(--tg-theme-secondary-bg-color, #111827);
-  --app-text: var(--tg-theme-text-color, #f8fafc);
-  --app-hint: var(--tg-theme-hint-color, #94a3b8);
-  --app-accent: var(--tg-theme-button-color, #3b82f6);
-  --app-accent-text: var(--tg-theme-button-text-color, #ffffff);
+  color-scheme: dark;
+  --app-bg: #070b14;
+  --app-surface: #0f172a;
+  --app-surface-2: #162033;
+  --app-border: rgba(148, 163, 184, 0.14);
+  --app-text: #f8fafc;
+  --app-muted: #94a3b8;
+  --app-accent: #3b82f6;
 }
 
+html,
 body {
   background-color: var(--app-bg);
   color: var(--app-text);
@@ -22,4 +27,71 @@ body {
   margin: 0;
   padding: 0;
   overflow-x: hidden;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Accessible focus ring */
+:focus-visible {
+  outline: 2px solid #60a5fa;
+  outline-offset: 2px;
+}
+
+/* Native <dialog> Navigation Drawer */
+dialog.admin-drawer {
+  inset: 0;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: hidden;
+}
+
+dialog.admin-drawer::backdrop {
+  background: rgba(2, 6, 23, 0.72);
+  backdrop-filter: blur(4px);
+}
+
+dialog.admin-drawer .drawer-panel {
+  width: min(20rem, 84vw);
+  height: 100dvh;
+  background: #0b1220;
+  border-inline-end: 1px solid var(--app-border);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  overflow-y: auto;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.admin-drawer[open] .drawer-panel {
+    animation: drawer-slide-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+@keyframes drawer-slide-in {
+  from {
+    opacity: 0.4;
+    transform: translateX(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+[dir="ltr"] dialog.admin-drawer[open] .drawer-panel {
+  animation-name: drawer-slide-in-ltr;
+}
+
+@keyframes drawer-slide-in-ltr {
+  from {
+    opacity: 0.4;
+    transform: translateX(-16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
 }
