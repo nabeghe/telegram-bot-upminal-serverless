@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { generateFileSecret } from '../src/uploader/SecretGenerator.js';
 import { formatUploaderMessage } from '../src/uploader/MessageFormatter.js';
 import { detectMedia } from '../src/uploader/UploadHandler.js';
+import { buildDefaultManagedBotProfile } from '../src/services/ManagedBotService.js';
 
 describe('Uploader Utilities', () => {
   it('generates non-numeric f-<secret> tokens', () => {
@@ -39,5 +40,21 @@ describe('Uploader Utilities', () => {
     expect(detectMedia({ video_note: {} })).toEqual({ type: 'video_note', fileName: 'video_note.mp4' });
     expect(detectMedia({ sticker: { emoji: '🔥' } })).toEqual({ type: 'sticker', fileName: 'sticker_🔥' });
     expect(detectMedia({ text: 'plain text' })).toBeNull();
+  });
+
+  it('builds Telegram-compliant default Description & About with manager @username for uploader and relay bots', () => {
+    for (const lang of ['fa', 'en']) {
+      for (const role of ['uploader', 'relay']) {
+        const profile = buildDefaultManagedBotProfile({ role, lang, managerUsername: '@UpminalBot' });
+        expect(profile.shortDescription).toContain('@UpminalBot');
+        expect(profile.description).toContain('@UpminalBot');
+        expect(profile.shortDescription.length).toBeLessThanOrEqual(120);
+        expect(profile.description.length).toBeLessThanOrEqual(512);
+      }
+    }
+
+    const plain = buildDefaultManagedBotProfile({ role: 'uploader', lang: 'en', managerUsername: '' });
+    expect(plain.shortDescription).not.toContain('@');
+    expect(plain.description).not.toContain('@');
   });
 });

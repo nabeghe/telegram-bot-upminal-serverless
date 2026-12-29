@@ -64,6 +64,14 @@ export class BotApiClient {
     return this.call('setMyCommands', params);
   }
 
+  setMyDescription(params) {
+    return this.call('setMyDescription', params);
+  }
+
+  setMyShortDescription(params) {
+    return this.call('setMyShortDescription', params);
+  }
+
   sendMessage(params) {
     return this.call('sendMessage', params);
   }

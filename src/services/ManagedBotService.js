@@ -16,6 +16,7 @@ import {
 } from '../../tgcloud/schema.js';
 import { BotApiClient } from '../core/telegram/BotApiClient.js';
 import { platformSettingsService } from '../core/settings/PlatformSettings.js';
+import { i18n } from '../core/i18n/I18n.js';
 
 export const DEFAULT_BOT_SETTINGS = {
   autoDeleteSeconds: null, // null = inherit platform default; 0 = disabled
@@ -87,6 +88,27 @@ export async function getUserBotQuota(userId, settings = null) {
     canCreate: ownedCount < effectiveLimit,
     canBuyMore,
   };
+}
+
+/**
+ * Builds Telegram-compliant default Description (<= 512 chars) and About / short_description (<= 120 chars)
+ * for newly created Managed Bots, crediting the Manager Bot's @username.
+ */
+export function buildDefaultManagedBotProfile({ role = 'uploader', lang = 'fa', managerUsername = '' } = {}) {
+  const cleanManager = String(managerUsername || '').replace(/^@+/, '').trim();
+  const isRelay = role === 'relay';
+
+  const aboutKey = cleanManager
+    ? (isRelay ? 'uploader:default_relay_about' : 'uploader:default_about')
+    : (isRelay ? 'uploader:default_relay_about_plain' : 'uploader:default_about_plain');
+  const descKey = cleanManager
+    ? (isRelay ? 'uploader:default_relay_description' : 'uploader:default_description')
+    : (isRelay ? 'uploader:default_relay_description_plain' : 'uploader:default_description_plain');
+
+  const vars = { manager_username: cleanManager };
+  const shortDescription = i18n.t(aboutKey, vars, lang).slice(0, 120);
+  const description = i18n.t(descKey, vars, lang).slice(0, 512);
+  return { description, shortDescription };
 }
 
 /**
@@ -175,6 +197,26 @@ export async function provisionManagedBot({ ownerUserId, botUser, lang = 'fa' })
       await client.setMyCommands({
         commands: [{ command: 'start', description: lang === 'fa' ? 'شروع / دریافت فایل' : 'Start / Get File' }],
       });
+
+      // Set default Description & About only on brand-new bot creation so user edits later are preserved
+      if (!existing) {
+        const managerUsername = await getManagerBotUsername();
+        const { description, shortDescription } = buildDefaultManagedBotProfile({
+          role,
+          lang,
+          managerUsername,
+        });
+        try {
+          await client.setMyShortDescription({ short_description: shortDescription });
+        } catch (err) {
+          console.warn('setMyShortDescription warning:', err?.message || err);
+        }
+        try {
+          await client.setMyDescription({ description });
+        } catch (err) {
+          console.warn('setMyDescription warning:', err?.message || err);
+        }
+      }
     } catch (err) {
       console.warn('Initial managed bot setup warning:', err?.message || err);
     }

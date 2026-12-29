@@ -1,5 +1,13 @@
 {
   "welcome": "👋 Hello <b>{user_name}</b>!\nPlease use a valid download link to receive files.",
+  "default_about": "Fast & dedicated file sharing bot ⚡\nCreated with @{manager_username}",
+  "default_about_plain": "Fast & dedicated file sharing bot ⚡",
+  "default_description": "📦 Dedicated File Sharing & Delivery Bot\n\nTap any valid download link and press Start to receive your files instantly.\n\n⚡ Powered by @{manager_username}\n(Create your own uploader bot in seconds!)",
+  "default_description_plain": "📦 Dedicated File Sharing & Delivery Bot\n\nTap any valid download link and press Start to receive your files instantly.",
+  "default_relay_about": "Fast file download redirector bot 🔗\nCreated with @{manager_username}",
+  "default_relay_about_plain": "Fast file download redirector bot 🔗",
+  "default_relay_description": "🔗 File Download Redirector Bot\n\nOpen a valid download link and press Start to be redirected to the main uploader bot.\n\n⚡ Powered by @{manager_username}",
+  "default_relay_description_plain": "🔗 File Download Redirector Bot\n\nOpen a valid download link and press Start to be redirected to the main uploader bot.",
   "admin_help": "🛡 <b>Uploader Ready!</b>\nSend any media (document, video, photo, audio, voice, animation, or sticker) right here to generate a shareable link immediately (your private chat acts as the default storage; backup vault channels are optional).\n\nUse the Manager Bot to configure backup vaults, force-join, and settings.",
   "default_user": "ℹ️ Please open a valid file download link to continue.",
   "upload_processing": "⏳ Processing file and generating download link...",
