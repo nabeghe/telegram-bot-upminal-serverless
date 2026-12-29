@@ -134,6 +134,7 @@
     "label_health": "سلامت مخزن",
     "label_status": "وضعیت",
     "label_link": "لینک دانلود",
+    "btn_open_link": "🔗 مشاهده / باز کردن لینک",
     "btn_copy_link": "📋 کپی لینک دانلود",
     "btn_toggle_active": "تغییر وضعیت فعال/غیرفعال",
     "btn_edit_delete": "⏱ تغییر زمان حذف خودکار",

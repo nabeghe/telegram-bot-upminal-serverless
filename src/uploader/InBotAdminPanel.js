@@ -521,6 +521,8 @@ export class InBotAdminPanel {
 
     const pfx = isPack ? 'adm:pack' : 'adm:file';
     const kb = inlineKeyboard()
+      .url(i18n.t('manager:files.btn_open_link', {}, lang), link, { style: 'success' })
+      .row()
       .copy(i18n.t('uploader:btn_copy_link', {}, lang), link, { style: 'primary' })
       .row();
 

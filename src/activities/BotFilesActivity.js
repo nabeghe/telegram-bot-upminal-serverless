@@ -126,6 +126,8 @@ export class BotFilesActivity extends Activity {
           .build();
 
         const kb = inlineKeyboard()
+          .url(i18n.t('manager:files.btn_open_link', {}, lang), link, { style: 'success' })
+          .row()
           .copy(i18n.t('manager:files.btn_copy_link', {}, lang), link, { style: 'primary' })
           .row()
           .button(i18n.t('manager:files.btn_edit_delete', {}, lang), 'file:edit_delete')
