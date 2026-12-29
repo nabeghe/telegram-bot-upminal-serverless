@@ -37,8 +37,8 @@ export class HomeActivity extends Activity {
       .button(i18n.t('manager:home.btn_my_vaults', { count: vaultsCount }, lang), 'home:vaults')
       .button(i18n.t('manager:home.btn_my_bots', { count: stats.botsCount }, lang), 'home:bots')
       .row()
-      .button(i18n.t('manager:home.btn_help', {}, lang), 'home:help')
       .button(i18n.t('core:lang.switch_btn', {}, lang), 'lang:toggle')
+      .button(i18n.t('manager:home.btn_help', {}, lang), 'home:help')
       .row();
 
     if (isAdmin) {
