@@ -3,6 +3,7 @@
     "title": "Welcome to {bot_name}",
     "subtitle": "Create your own independent uploader bot with a custom @username in seconds — no server needed. The current bot is only your management panel; your users interact directly with your own bot.",
     "stats_bots": "Your Bots",
+    "stats_vaults": "Your Vaults",
     "stats_files": "Total Files",
     "stats_downloads": "Total Downloads",
     "btn_create": "➕ Create New Uploader Bot",
@@ -36,7 +37,7 @@
     "btn_go_telegram": "↗️ Open Bot in Telegram"
   },
   "bots": {
-    "title": "My Uploader Bots",
+    "title": "Your Uploader Bots",
     "list_summary": "📊 Total: {total} bots • Page {page} of {total_pages}",
     "empty": "You haven't created any uploader bots yet. Tap below to create your first one!",
     "item_line": "@{username} • {status}",
@@ -94,7 +95,7 @@
     "btn_remove": "🗑 Remove Vault"
   },
   "my_vaults": {
-    "title": "My Independent Vaults",
+    "title": "Your Independent Vaults",
     "desc": "Vault channels are stored independently from individual bots. Whenever you want to replace, rebrand, or migrate to a new bot, simply attach your vault to the new bot and transfer its files in 1 tap.",
     "list_summary": "📊 Total: {total} vaults • Page {page} of {total_pages}",
     "empty": "No vault channels in your library yet. Add your first vault from any bot's Vaults menu.",

@@ -9,7 +9,7 @@ import { platformSettingsService } from '../core/settings/PlatformSettings.js';
 import { getUserBotQuota, getUserPortfolioStats } from '../services/ManagedBotService.js';
 
 export function buildHomeReplyKeyboard({ lang = 'fa', isAdmin = false, canCreate = true } = {}) {
-  const rk = replyKeyboard({ resize: true, oneTime: false, isPersistent: true });
+  const rk = replyKeyboard({ resize: true, oneTime: false, isPersistent: false });
 
   if (canCreate) {
     rk.requestManagedBot(i18n.t('manager:home.btn_create', {}, lang), {
@@ -59,7 +59,7 @@ export class HomeActivity extends Activity {
       .text(i18n.t('manager:home.subtitle', {}, lang))
       .card([
         { icon: '🤖', label: i18n.t('manager:home.stats_bots', {}, lang), value: stats.botsCount },
-        { icon: '🗄', label: i18n.t('manager:home.kb_my_vaults', {}, lang), value: vaultsCount },
+        { icon: '🗄', label: i18n.t('manager:home.stats_vaults', {}, lang), value: vaultsCount },
         { icon: '📁', label: i18n.t('manager:home.stats_files', {}, lang), value: stats.filesCount },
         { icon: '📥', label: i18n.t('manager:home.stats_downloads', {}, lang), value: stats.downloadsCount },
       ])
