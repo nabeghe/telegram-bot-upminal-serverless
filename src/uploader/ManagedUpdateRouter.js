@@ -13,7 +13,7 @@ import { BotApiClient } from '../core/telegram/BotApiClient.js';
 import { normalizeLang, i18n } from '../core/i18n/I18n.js';
 import { richMessage, inlineKeyboard } from '../core/ui/RichMessage.js';
 import { rateLimiter } from '../core/limits/RateLimiter.js';
-import { mergeBotSettings, resolvePublicBotUsername } from '../services/ManagedBotService.js';
+import { mergeBotSettings, resolvePublicBotUsername, resolveManagedBotLang } from '../services/ManagedBotService.js';
 import { formatUploaderMessage } from './MessageFormatter.js';
 import { generateBatchSecret } from './SecretGenerator.js';
 import { detectMedia, getMaxBatchFiles, uploadHandler } from './UploadHandler.js';
@@ -90,8 +90,8 @@ export class ManagedUpdateRouter {
     const first = messages[0];
     if (!first?.from || first.chat?.type !== 'private') return;
 
-    const userRow = await this._upsertBotChat(bot.botId, first.chat, first.from, platformSettings?.defaultLang || 'fa');
-    const lang = normalizeLang(userRow.languageCode || platformSettings?.defaultLang || 'fa');
+    const userRow = await this._upsertBotChat(bot, first.chat, first.from, botSettings);
+    const lang = userRow.lang;
     const chatId = first.chat.id;
     const userId = first.from.id;
 
@@ -177,14 +177,18 @@ export class ManagedUpdateRouter {
     }
   }
 
-  async _upsertBotChat(botId, chat, user, defaultLang = 'fa') {
+  async _upsertBotChat(bot, chat, user, botSettings = {}) {
+    const botId = Number(bot.botId);
     const chatId = Number(chat.id);
     const isPrivate = chat.type === 'private';
     const name = isPrivate
       ? [user?.first_name, user?.last_name].filter(Boolean).join(' ') || user?.username || String(chatId)
       : chat.title || String(chatId);
     const username = isPrivate ? (user?.username || null) : (chat.username || null);
-    const lang = isPrivate ? normalizeLang(user?.language_code, defaultLang) : defaultLang;
+    const defaultLang = normalizeLang(botSettings.language, 'fa');
+    const initialLang = isPrivate
+      ? resolveManagedBotLang({ bot, botSettings, telegramUser: user })
+      : defaultLang;
 
     const existing = await db
       .select()
@@ -204,7 +208,8 @@ export class ManagedUpdateRouter {
         })
         .where(eq(botChats.id, existing.id))
         .run();
-      return { ...existing, name, username, lang: normalizeLang(existing.languageCode, lang) };
+      const effectiveLang = resolveManagedBotLang({ bot, botSettings, userRow: existing, telegramUser: user });
+      return { ...existing, name, username, lang: effectiveLang };
     }
 
     try {
@@ -216,7 +221,7 @@ export class ManagedUpdateRouter {
           type: chat.type || 'private',
           username,
           name,
-          languageCode: lang,
+          languageCode: initialLang,
           status: 'active',
           isBanned: false,
           lastActiveAt: new Date(),
@@ -238,7 +243,7 @@ export class ManagedUpdateRouter {
         .run();
     }
 
-    return { botId, chatId, name, username, isBanned: false, pendingPayload: null, lang };
+    return { botId, chatId, name, username, isBanned: false, pendingPayload: null, lang: initialLang };
   }
 
   async _canUpload(bot, userId) {
@@ -254,8 +259,8 @@ export class ManagedUpdateRouter {
   async _handleMessage(bot, botSettings, platformSettings, client, message) {
     if (message.chat?.type !== 'private' || !message.from) return;
 
-    const userRow = await this._upsertBotChat(bot.botId, message.chat, message.from, botSettings.language);
-    const lang = userRow.lang || botSettings.language || 'fa';
+    const userRow = await this._upsertBotChat(bot, message.chat, message.from, botSettings);
+    const lang = userRow.lang;
     const chatId = message.chat.id;
     const userId = message.from.id;
 
@@ -312,7 +317,7 @@ export class ManagedUpdateRouter {
       }
 
       if (access.isActive) {
-        await inBotAdminPanel.renderHome({ bot, client, chatId, access, lang });
+        await inBotAdminPanel.renderHome({ bot, botSettings, client, chatId, access, lang });
         return;
       }
 
@@ -322,14 +327,17 @@ export class ManagedUpdateRouter {
         botSettings,
         lang,
       );
-      const kb = inlineKeyboard()
-        .button(i18n.t('core:lang.switch_btn', {}, lang), 'lang:toggle')
-        .row();
-      await client.sendMessage({
+      const welcomePayload = {
         chat_id: chatId,
         ...richMessage().raw(replyText).build(),
-        reply_markup: kb.buildMarkup(),
-      });
+      };
+      if (botSettings.languageMode === 'both') {
+        welcomePayload.reply_markup = inlineKeyboard()
+          .button(i18n.t('core:lang.switch_btn', {}, lang), 'lang:toggle')
+          .row()
+          .buildMarkup();
+      }
+      await client.sendMessage(welcomePayload);
       return;
     }
 
@@ -456,8 +464,8 @@ export class ManagedUpdateRouter {
     const chat = callbackQuery.message?.chat || { id: callbackQuery.from.id, type: 'private' };
     if (chat.type !== 'private') return;
 
-    const userRow = await this._upsertBotChat(bot.botId, chat, callbackQuery.from, botSettings.language);
-    const lang = userRow.lang || botSettings.language || 'fa';
+    const userRow = await this._upsertBotChat(bot, chat, callbackQuery.from, botSettings);
+    const lang = userRow.lang;
 
     if (userRow.isBanned) {
       await client.answerCallbackQuery({
@@ -528,6 +536,10 @@ export class ManagedUpdateRouter {
     }
 
     if (data === 'lang:toggle') {
+      if (botSettings.languageMode !== 'both') {
+        await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
+        return;
+      }
       const nextLang = lang === 'fa' ? 'en' : 'fa';
       await db
         .update(botChats)
@@ -552,6 +564,7 @@ export class ManagedUpdateRouter {
       if (access.isActive) {
         await inBotAdminPanel.renderHome({
           bot,
+          botSettings,
           client,
           chatId: chat.id,
           access,
@@ -950,7 +963,7 @@ export class ManagedUpdateRouter {
           userId: Number(user.id),
           userName: userRow.name || user.first_name || 'User',
           secret: userRow.pendingPayload,
-          lang: userRow.languageCode || botSettings.language || 'fa',
+          lang: resolveManagedBotLang({ bot, botSettings, userRow, telegramUser: user }),
           isConfirmClick: false,
         });
       }

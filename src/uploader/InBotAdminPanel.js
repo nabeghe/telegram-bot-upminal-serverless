@@ -57,7 +57,7 @@ export class InBotAdminPanel {
   // ---------------------------------------------------------------------------
   // 1. HOME ADMIN MENU
   // ---------------------------------------------------------------------------
-  async renderHome({ bot, client, chatId, access, lang = 'fa', messageId = null }) {
+  async renderHome({ bot, botSettings = null, client, chatId, access, lang = 'fa', messageId = null }) {
     const canUpload = hasBotPerm(access, 'upload');
     const canFiles = hasBotPerm(access, 'files');
     const canAdmins = hasBotPerm(access, 'admins');
@@ -89,7 +89,10 @@ export class InBotAdminPanel {
       if (canAdmins) kb.button(i18n.t('uploader:panel.btn_admins', {}, lang), 'adm:admins:0');
       kb.row();
     }
-    kb.button(i18n.t('core:lang.switch_btn', {}, lang), 'lang:toggle').row();
+    const languageMode = botSettings?.languageMode || bot?.settings?.languageMode || 'both';
+    if (languageMode === 'both') {
+      kb.button(i18n.t('core:lang.switch_btn', {}, lang), 'lang:toggle').row();
+    }
 
     await this._editOrSend(client, chatId, messageId, {
       ...msg,

@@ -16,7 +16,7 @@ import {
 } from '../../tgcloud/schema.js';
 import { BotApiClient } from '../core/telegram/BotApiClient.js';
 import { platformSettingsService } from '../core/settings/PlatformSettings.js';
-import { i18n } from '../core/i18n/I18n.js';
+import { i18n, normalizeLang } from '../core/i18n/I18n.js';
 
 export const DEFAULT_BOT_SETTINGS = {
   autoDeleteSeconds: null, // null = inherit platform default; 0 = disabled
@@ -24,6 +24,7 @@ export const DEFAULT_BOT_SETTINGS = {
   protectContent: false, // default false = forwarding/saving allowed
   forceJoinCacheTtl: null, // null = inherit platform default
   language: 'fa',
+  languageMode: 'both', // 'both' | 'fa' | 'en' (forced single-language mode when 'fa' or 'en')
   messages: {
     welcome: '',
     admin_help: '',
@@ -52,11 +53,33 @@ export function mergeBotSettings(raw = {}, platformSettings = {}) {
         ? Number(base.forceJoinCacheTtl)
         : Number(platformSettings.defaultForceJoinCacheTtl ?? 180),
     language: base.language || platformSettings.defaultLang || 'fa',
+    languageMode: ['both', 'fa', 'en'].includes(base.languageMode) ? base.languageMode : 'both',
     messages: {
       ...DEFAULT_BOT_SETTINGS.messages,
       ...(base.messages && typeof base.messages === 'object' ? base.messages : {}),
     },
   };
+}
+
+/**
+ * Resolves the effective language for a user inside a Managed Bot:
+ * - If `botSettings.languageMode` is `'fa'` or `'en'`, strictly forces that language.
+ * - Otherwise (`'both'`), uses saved `userRow.languageCode`, or for the bot owner on first entry
+ *   inherits `botSettings.language` (from the Manager Bot) rather than Telegram's UI `language_code`.
+ */
+export function resolveManagedBotLang({ bot, botSettings = {}, userRow = null, telegramUser = null } = {}) {
+  const mode = botSettings?.languageMode || 'both';
+  if (mode === 'fa' || mode === 'en') return mode;
+
+  const fallback = normalizeLang(botSettings?.language, 'fa');
+  if (userRow?.languageCode) {
+    return normalizeLang(userRow.languageCode, fallback);
+  }
+  const uid = Number(telegramUser?.id || userRow?.chatId || 0);
+  if (bot?.ownerUserId && uid && uid === Number(bot.ownerUserId)) {
+    return fallback;
+  }
+  return normalizeLang(telegramUser?.language_code, fallback);
 }
 
 /**
@@ -251,8 +274,13 @@ export async function syncOwnerLanguageToManagedBots(ownerUserId, lang) {
     .all();
 
   for (const bot of owned) {
+    const rawSettings = bot.settings && typeof bot.settings === 'object' ? bot.settings : {};
+    // Respect forced single-language bots; only sync language for bilingual ('both') bots
+    if (rawSettings.languageMode === 'fa' || rawSettings.languageMode === 'en') {
+      continue;
+    }
     const nextSettings = {
-      ...(bot.settings && typeof bot.settings === 'object' ? bot.settings : {}),
+      ...rawSettings,
       language: lang,
     };
     await db

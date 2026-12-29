@@ -56,10 +56,30 @@ export class BotSettingsActivity extends Activity {
 
     const platform = await platformSettingsService.getAll();
     const merged = mergeBotSettings(bot.settings, platform);
+
+    if (this.state.step === 'lang_mode') {
+      const curMode = merged.languageMode || 'both';
+      const kb = inlineKeyboard();
+      for (const m of ['both', 'fa', 'en']) {
+        const active = curMode === m;
+        const label = `${active ? '✅ ' : ''}${i18n.t(`manager:settings.lang_mode_${m}`, {}, lang)}`;
+        kb.button(label, `bset:set_lang:${m}`, active ? { style: 'success' } : {}).row();
+      }
+      kb.button(i18n.t('core:nav.cancel', {}, lang), 'bset:cancel').row();
+      return {
+        ...richMessage()
+          .header('🌐', i18n.t('manager:settings.btn_lang_mode', {}, lang))
+          .quote(i18n.t('manager:settings.ask_lang_mode', {}, lang))
+          .build(),
+        keyboard: kb.buildRows(),
+      };
+    }
+
     const delVal =
       merged.autoDeleteSeconds > 0
         ? i18n.t('manager:settings.seconds_val', { sec: merged.autoDeleteSeconds }, lang)
         : i18n.t('manager:settings.disabled_val', {}, lang);
+    const langModeVal = i18n.t(`manager:settings.lang_mode_${merged.languageMode || 'both'}`, {}, lang);
 
     const msg = richMessage()
       .header('⚙️', i18n.t('manager:settings.title', { username: bot.username }, lang))
@@ -70,6 +90,7 @@ export class BotSettingsActivity extends Activity {
           label: i18n.t('manager:settings.label_protect_content', {}, lang),
           value: i18n.t(`core:status.${merged.protectContent ? 'enabled' : 'disabled'}`, {}, lang),
         },
+        { icon: '🌐', label: i18n.t('manager:settings.label_lang_mode', {}, lang), value: langModeVal },
         { icon: '⚡', label: i18n.t('manager:settings.label_cache_ttl', {}, lang), value: `${merged.forceJoinCacheTtl}s` },
       ])
       .build();
@@ -94,6 +115,7 @@ export class BotSettingsActivity extends Activity {
         ),
         'bset:toggle_protect',
       )
+      .button(i18n.t('manager:settings.btn_lang_mode', {}, lang), 'bset:lang_mode')
       .row()
       .button(i18n.t('manager:settings.btn_welcome', {}, lang), 'bset:tpl:welcome')
       .button(i18n.t('manager:settings.btn_default_msg', {}, lang), 'bset:tpl:default_user')
@@ -132,6 +154,35 @@ export class BotSettingsActivity extends Activity {
         .set({ settings: current, updatedAt: new Date() })
         .where(eq(managedBots.botId, bot.botId))
         .run();
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
+    if (data === 'bset:lang_mode') {
+      await ctx.navigation.updateState(ctx.chatId, { step: 'lang_mode' });
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
+    if (data === 'bset:cancel') {
+      await ctx.navigation.updateState(ctx.chatId, { step: null });
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
+    if (data.startsWith('bset:set_lang:')) {
+      const mode = data.split(':')[2];
+      if (!['both', 'fa', 'en'].includes(mode)) return false;
+      const bot = await this._loadBot(ctx);
+      if (!bot) return false;
+      const current = bot.settings && typeof bot.settings === 'object' ? { ...bot.settings } : {};
+      current.languageMode = mode;
+      if (mode === 'fa' || mode === 'en') {
+        current.language = mode;
+      }
+      await db
+        .update(managedBots)
+        .set({ settings: current, updatedAt: new Date() })
+        .where(eq(managedBots.botId, bot.botId))
+        .run();
+      await ctx.navigation.updateState(ctx.chatId, { step: null });
       await ctx.navigation.rerender(ctx.chatId, ctx);
       return true;
     }

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { generateFileSecret } from '../src/uploader/SecretGenerator.js';
 import { formatUploaderMessage } from '../src/uploader/MessageFormatter.js';
 import { detectMedia } from '../src/uploader/UploadHandler.js';
-import { buildDefaultManagedBotProfile } from '../src/services/ManagedBotService.js';
+import { buildDefaultManagedBotProfile, resolveManagedBotLang } from '../src/services/ManagedBotService.js';
 
 describe('Uploader Utilities', () => {
   it('generates non-numeric f-<secret> tokens', () => {
@@ -56,5 +56,49 @@ describe('Uploader Utilities', () => {
     const plain = buildDefaultManagedBotProfile({ role: 'uploader', lang: 'en', managerUsername: '' });
     expect(plain.shortDescription).not.toContain('@');
     expect(plain.description).not.toContain('@');
+  });
+
+  it('resolves managed bot language: inherits owner Manager Bot lang on first entry and enforces forced languageMode', () => {
+    const bot = { botId: 100, ownerUserId: 777 };
+
+    // Owner with English Telegram UI ('en') but Persian Manager Bot ('fa') -> gets 'fa' on first entry!
+    expect(
+      resolveManagedBotLang({
+        bot,
+        botSettings: { language: 'fa', languageMode: 'both' },
+        userRow: null,
+        telegramUser: { id: 777, language_code: 'en' },
+      }),
+    ).toBe('fa');
+
+    // Regular user in bilingual mode uses their Telegram language_code
+    expect(
+      resolveManagedBotLang({
+        bot,
+        botSettings: { language: 'fa', languageMode: 'both' },
+        userRow: null,
+        telegramUser: { id: 888, language_code: 'en' },
+      }),
+    ).toBe('en');
+
+    // Forced Persian overrides saved 'en' and Telegram 'en'
+    expect(
+      resolveManagedBotLang({
+        bot,
+        botSettings: { language: 'fa', languageMode: 'fa' },
+        userRow: { languageCode: 'en' },
+        telegramUser: { id: 888, language_code: 'en' },
+      }),
+    ).toBe('fa');
+
+    // Forced English overrides saved 'fa' and owner 'fa'
+    expect(
+      resolveManagedBotLang({
+        bot,
+        botSettings: { language: 'en', languageMode: 'en' },
+        userRow: { languageCode: 'fa' },
+        telegramUser: { id: 777, language_code: 'fa' },
+      }),
+    ).toBe('en');
   });
 });

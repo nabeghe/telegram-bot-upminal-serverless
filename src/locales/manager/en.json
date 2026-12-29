@@ -198,6 +198,12 @@
     "title": "Settings & Messages — @{username}",
     "label_auto_delete": "Default Auto-Delete",
     "label_protect_content": "Forward/Save Protection",
+    "label_lang_mode": "Bot Language Mode",
+    "lang_mode_both": "🌐 Bilingual (FA + EN)",
+    "lang_mode_fa": "🇮🇷 Persian Only (Forced)",
+    "lang_mode_en": "🇬🇧 English Only (Forced)",
+    "btn_lang_mode": "🌐 Bot Language Mode",
+    "ask_lang_mode": "Choose which language(s) are enabled in your bot:\n● In «Persian Only» or «English Only» mode, that language is enforced for all users and admins, and the language switch button is hidden.",
     "label_cache_ttl": "Force-Join Cache TTL",
     "seconds_val": "{sec}s",
     "disabled_val": "Disabled",
@@ -236,6 +242,6 @@
     "sec_access_body": "● <b>Custom Force-Join:</b> Under «<b>📢 Force Join</b>», require users to join specific channels/groups before downloading. Supports «<b>Permanent</b>» or «<b>Quota</b>» (target joins) modes, and can apply to Uploader only, Relay only, or Both.\n● <b>Sub-Admins & Granular Permissions:</b> Both under «<b>👮 Admins</b>» here and directly inside your own bot, add sub-admins via Telegram's user picker and visually toggle individual permissions (Upload, Manage Files, Delete, Stats, Manage Admins).\n● <b>User Management:</b> Under «<b>👥 Users</b>», view reachable, blocked, and banned user stats and ban/unban any user by numeric ID.",
     "sec_settings_btn": "Settings, Quota & Stars",
     "sec_settings_title": "Bot Settings, Quota & Telegram Stars",
-    "sec_settings_body": "● <b>Bot Settings:</b> Under «<b>⚙️ Settings & Messages</b>», toggle auto-delete on/off, configure forward/save protection, and customize every bot message (welcome, default reply, auto-delete notice, force-join prompt, and upload success).\n● <b>Bot Quota & Stars:</b> Every account includes free bot slots, and you can permanently unlock extra bot slots anytime using «<b>⭐️ Telegram Stars</b>».\n● <b>Language:</b> Switch the entire interface between Persian and English anytime from the main menu."
+    "sec_settings_body": "● <b>Bot Settings:</b> Under «<b>⚙️ Settings & Messages</b>», toggle auto-delete on/off, configure forward/save protection, set your bot's language mode («<b>Bilingual</b>», «<b>Persian Only</b>», or «<b>English Only</b>»), and customize every bot message.\n● <b>Bot Quota & Stars:</b> Every account includes free bot slots, and you can permanently unlock extra bot slots anytime using «<b>⭐️ Telegram Stars</b>».\n● <b>Language:</b> Switch the Manager Bot interface between Persian and English anytime from the main menu."
   }
 }

@@ -3,7 +3,8 @@ import { eq } from 'sdk/db';
 import { managedBots } from '../../tgcloud/schema.js';
 import { BotApiClient } from '../core/telegram/BotApiClient.js';
 import { richMessage, inlineKeyboard } from '../core/ui/RichMessage.js';
-import { normalizeLang, i18n } from '../core/i18n/I18n.js';
+import { i18n } from '../core/i18n/I18n.js';
+import { resolveManagedBotLang } from '../services/ManagedBotService.js';
 import { formatUploaderMessage } from './MessageFormatter.js';
 import { forceJoinService } from './ForceJoinService.js';
 
@@ -26,7 +27,7 @@ export class RelayHandler {
     const from = message.from || message.chat;
     const userId = Number(from?.id || chatId);
     const userName = [from?.first_name, from?.last_name].filter(Boolean).join(' ') || from?.username || String(chatId);
-    const lang = normalizeLang(from?.language_code, botSettings.language || 'fa');
+    const lang = resolveManagedBotLang({ bot, botSettings, telegramUser: from });
     const text = (message.text || '').trim();
 
     const targetBot = await this._resolveTarget(bot);
@@ -103,7 +104,7 @@ export class RelayHandler {
       [callbackQuery.from.first_name, callbackQuery.from.last_name].filter(Boolean).join(' ') ||
       callbackQuery.from.username ||
       String(userId);
-    const lang = normalizeLang(callbackQuery.from.language_code, botSettings.language || 'fa');
+    const lang = resolveManagedBotLang({ bot, botSettings, telegramUser: callbackQuery.from });
     const payload = data.slice(7);
 
     const targetBot = await this._resolveTarget(bot);
