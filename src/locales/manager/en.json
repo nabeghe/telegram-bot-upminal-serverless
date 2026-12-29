@@ -71,7 +71,8 @@
     "deleted_archived_ok": "✅ @{username} deleted; files archived for transfer to another bot.",
     "deleted_ok": "✅ @{username} has been deleted.",
     "token_rotated": "✅ Token for @{username} was rotated and synced.",
-    "suspended_notice": "🚫 This bot has been suspended by a platform admin.\nReason: {reason}"
+    "suspended_notice": "🚫 This bot has been suspended by a platform admin.\nReason: {reason}",
+    "profile_edit_tip": "🎨 <b>Customize Bot Profile:</b> To change your bot's name, profile photo, Description, or About text, open @{username} in Telegram and tap <b>Edit</b> on its profile page."
   },
   "vaults": {
     "title": "Backup Vaults (Optional) — @{username}",
@@ -220,7 +221,7 @@
     "btn_index": "📚 Index",
     "sec_start_btn": "Quick Start & Bots",
     "sec_start_title": "Quick Start & Creating Bots",
-    "sec_start_body": "● The current bot is only your <b>management panel</b> — every bot you create is completely independent with its own <b>custom name and @username</b>, and your users interact only with your bot.\n● Tap «<b>➕ Create New Uploader Bot</b>» directly from the collapsible menu keyboard at the bottom to open Telegram's native dialog in 1 tap and pick your custom name and username.\n● Your uploader bot is ready in seconds with <b>no server and no mandatory vault channel</b> — open it and drop any file to get a download link right away.\n● From each bot's dashboard you can «<b>Pause/Resume</b>», «<b>Rotate Token</b>», or «<b>Delete Bot</b>» (while archiving files & keeping backup vaults).",
+    "sec_start_body": "● The current bot is only your <b>management panel</b> — every bot you create is completely independent with its own <b>custom name and @username</b>, and your users interact only with your bot.\n● Tap «<b>➕ Create New Uploader Bot</b>» directly from the collapsible menu keyboard at the bottom to open Telegram's native dialog in 1 tap and pick your custom name and username.\n● Your uploader bot is ready in seconds with <b>no server and no mandatory vault channel</b> — open it and drop any file to get a download link right away.\n● To customize your bot's <b>name, profile photo, Description, or About</b>, open your bot in Telegram and tap <b>Edit</b> on its profile page.\n● From each bot's dashboard you can «<b>Pause/Resume</b>», «<b>Rotate Token</b>», or «<b>Delete Bot</b>» (while archiving files & keeping backup vaults).",
     "sec_vaults_btn": "Backup Vaults (Optional)",
     "sec_vaults_title": "Built-in PV Storage & Optional Backup Vaults",
     "sec_vaults_body": "● <b>Is a Vault Channel required? No!</b> By default, your own <b>private chat (PV) with the bot</b> — where you send files — serves as the built-in storage with zero setup. Just avoid deleting the original uploaded messages for both sides.\n● <b>Why add a Backup Vault Channel?</b> It is a <b>completely optional</b> private channel for <b>backup, redundancy, and cross-bot migration</b>. When configured, files are replicated to your backup vaults in addition to PV, so download links keep working even if you clear your PV chat.\n● <b>How to add a backup vault:</b> Open «<b>🗄 Backup Vaults</b>», tap «<b>➕ Add Bot as Channel Admin</b>», and add <b>your own created uploader bot</b> (not the current manager bot) with «<b>Post Messages</b>» enabled. Then tap «<b>➕ Register New Vault Channel</b>» and send a forwarded message, numeric ID (<code>-100...</code> via @ShowChatIdBot), or public @username.\n● <b>1-Tap Cross-Bot Migration:</b> All backup vaults are saved under «<b>🗄 My Vaults</b>» independently from individual bots — attach the same vault to a new bot anytime and adopt its files in 1 tap.",

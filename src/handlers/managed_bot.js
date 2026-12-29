@@ -1,4 +1,4 @@
-import { api } from 'sdk';
+import { api, kv } from 'sdk';
 import { chatTracker } from '../core/chat/ChatTracker.js';
 import { provisionManagedBot } from '../services/ManagedBotService.js';
 import { i18n } from '../core/i18n/I18n.js';
@@ -34,8 +34,10 @@ export default async function handleManagedBot(managedBotUpdate) {
     return;
   }
 
-  // Send a welcome/sync notification when a new bot is provisioned via deep-link / external flow
+  // Send a welcome/sync notification at most once (deduplicated with message.managed_bot_created)
   if (res.isNew) {
+    const shouldNotify = await kv.add(`created_notice:${res.bot.botId}`, 1, { ttl: 30 }).catch(() => true);
+    if (!shouldNotify) return;
     try {
       const msg = richMessage()
         .header('🎉', i18n.t('manager:create.created_title', {}, lang))

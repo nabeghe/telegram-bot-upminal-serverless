@@ -80,6 +80,8 @@ export class BotDetailActivity extends Activity {
 
     if (bot.status === 'suspended') {
       msgBuilder.quote(i18n.t('manager:bots.suspended_notice', { reason: bot.suspendReason || '-' }, lang));
+    } else {
+      msgBuilder.quote(i18n.t('manager:bots.profile_edit_tip', { username: bot.username }, lang), { raw: true });
     }
 
     const kb = inlineKeyboard()

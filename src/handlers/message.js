@@ -1,4 +1,4 @@
-import { db, api } from 'sdk';
+import { db, api, kv } from 'sdk';
 import { eq, and, sql } from 'sdk/db';
 import { chats, managedBots, starPayments } from '../../tgcloud/schema.js';
 import { chatTracker } from '../core/chat/ChatTracker.js';
@@ -134,6 +134,11 @@ export default async function handleMessage(message, ctx) {
         ...richMessage().quote(i18n.t('manager:create.limit_reached', { max: res.max }, lang)).build(),
         reply_markup: homeRk,
       });
+      return;
+    }
+
+    const shouldNotify = await kv.add(`created_notice:${res.bot.botId}`, 1, { ttl: 30 }).catch(() => true);
+    if (!shouldNotify) {
       return;
     }
 
