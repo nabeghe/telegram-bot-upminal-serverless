@@ -28,12 +28,11 @@ export function buildHomeReplyKeyboard({ lang = 'fa', isAdmin = false, canCreate
     .row();
 
   if (isAdmin) {
-    const miniAppUrl = process.env.MINIAPP_URL || '';
-    if (miniAppUrl) {
-      rk.webApp(i18n.t('manager:home.btn_admin', {}, lang), miniAppUrl, { style: 'success' }).row();
-    } else {
-      rk.text(i18n.t('manager:home.btn_admin', {}, lang), { style: 'success' }).row();
-    }
+    // ReplyKeyboard `web_app` buttons omit `initData` in Telegram Bot API, causing
+    // `Telegram.WebApp.Serverless.call` to fail with `WebAppServerlessInitDataUnavailable`.
+    // Always use a text button here so `message.js` routes to `AdminLaunchActivity`,
+    // which opens the Mini App via an InlineKeyboard `web_app` button (with signed `initData`).
+    rk.text(i18n.t('manager:home.btn_admin', {}, lang), { style: 'success' }).row();
   }
 
   return rk.buildMarkup();

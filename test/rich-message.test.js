@@ -6,6 +6,7 @@ import {
   replyKeyboard,
   removeKeyboard,
 } from '../src/core/ui/RichMessage.js';
+import { buildHomeReplyKeyboard } from '../src/activities/HomeActivity.js';
 
 describe('RichMessage & Keyboards', () => {
   it('escapes HTML special characters safely', () => {
@@ -103,5 +104,21 @@ describe('RichMessage & Keyboards', () => {
       web_app: { url: 'https://app1.tgcloud.ai/' },
       style: 'success',
     });
+  });
+
+  it('uses a text button (never ReplyKeyboard web_app) for Home admin button so initData is preserved', () => {
+    const prevUrl = process.env.MINIAPP_URL;
+    process.env.MINIAPP_URL = 'https://app1.tgcloud.ai/';
+    try {
+      const markup = buildHomeReplyKeyboard({ lang: 'en', isAdmin: true, canCreate: true });
+      const adminRow = markup.keyboard[markup.keyboard.length - 1];
+      expect(adminRow).toHaveLength(1);
+      expect(adminRow[0].web_app).toBeUndefined();
+      expect(adminRow[0].style).toBe('success');
+      expect(adminRow[0].text).toBeTruthy();
+    } finally {
+      if (prevUrl === undefined) delete process.env.MINIAPP_URL;
+      else process.env.MINIAPP_URL = prevUrl;
+    }
   });
 });
