@@ -86,20 +86,20 @@
     "no_post_perm": "⚠️ @{username} is an admin in «{title}», but <b>Post Messages</b> permission is disabled. Please enable it and try again.",
     "verify_failed": "❌ @{username} is not a member of this channel or cannot access it.\nUse the «➕ Add as Channel Admin» button first, then try again.\nError: {error}",
     "check_summary": "🔍 Vault verification complete:\n✅ Healthy: {ok} | ❌ Issues: {fail}",
-    "btn_attach_existing": "🔗 Attach from My Independent Vaults",
-    "attach_existing_desc": "Pick one of your independent vaults to link to @{username} (make sure @{username} is an admin in that channel first):",
-    "no_unattached_vaults": "All your independent vaults are already linked to this bot, or none exist yet.",
+    "btn_attach_existing": "🔗 Attach from My Vault Channels",
+    "attach_existing_desc": "Pick one of your saved vault channels to link to @{username} (make sure @{username} is an admin in that channel first):",
+    "no_unattached_vaults": "All of your saved vault channels are already linked to this bot, or none exist yet.",
     "btn_transfer_files": "♻️ Adopt {count} Vault Files into This Bot",
     "transferred_ok": "✅ {count} files transferred and activated on this bot!",
     "btn_toggle": "Toggle Active",
     "btn_remove": "🗑 Remove Vault"
   },
   "my_vaults": {
-    "title": "Your Independent Vaults",
-    "desc": "Vault channels are stored independently from individual bots. Whenever you want to replace, rebrand, or migrate to a new bot, simply attach your vault to the new bot and transfer its files in 1 tap.",
+    "title": "Your Vault Channels",
+    "desc": "A Vault Channel is a private Telegram channel where your bot stores uploaded files and delivers them to users on download.\n\n● Your vault channels are saved separately from individual bots — so you can link one vault to multiple bots or attach it to a new bot anytime and transfer your files in 1 tap without re-uploading.",
     "list_summary": "📊 Total: {total} vaults • Page {page} of {total_pages}",
-    "empty": "No vault channels in your library yet. Add your first vault from any bot's Vaults menu.",
-    "removed_ok": "✅ Vault «{title}» removed from your library."
+    "empty": "No vault channels registered yet.\nTo add your first vault, open a bot under «🤖 My Bots» and tap «🗄 Vaults».",
+    "removed_ok": "✅ Vault channel «{title}» removed from your list."
   },
   "relay": {
     "title": "Relay Bot (Permanent Links) — @{username}",
@@ -221,8 +221,8 @@
     "sec_start_title": "Quick Start & Creating Bots",
     "sec_start_body": "● The current bot is only your <b>management panel</b> — every bot you create is completely independent with its own <b>custom name and @username</b>, and your users interact only with your bot.\n● Tap «<b>➕ Create New Uploader Bot</b>» directly from the collapsible menu keyboard at the bottom to open Telegram's native dialog in 1 tap and pick your custom name and username.\n● Your uploader bot is provisioned and connected in seconds with no server required.\n● From each bot's dashboard you can «<b>Pause/Resume</b>», «<b>Rotate Token</b>», or «<b>Delete Bot</b>» (while archiving files & keeping vaults).",
     "sec_vaults_btn": "File Vaults",
-    "sec_vaults_title": "Vault Channels & Independent Vaults",
-    "sec_vaults_body": "● Every uploader bot needs at least <b>one private Vault channel</b> to store and deliver files.\n● Open «<b>🗄 Vaults</b>», tap «<b>➕ Add Bot as Channel Admin</b>», and add <b>your own created uploader bot</b> (not the current manager bot) with «<b>Post Messages</b>» enabled.\n● Next, tap «<b>➕ Register New Vault Channel</b>» and send any of these 3: a <b>forwarded message</b> from the channel (its numeric ID is detected automatically), its <b>numeric ID</b> (e.g. <code>-100...</code>, which you can easily get via @ShowChatIdBot), or a public channel <b>@username</b>.\n● Add <b>multiple vaults</b> per bot for backup and redundancy; if one channel is accidentally deleted or loses bot permissions, files are automatically delivered from the next healthy vault.\n● All vaults are saved independently under «<b>🗄 My Vaults</b>» — whenever you replace or migrate to a new bot, attach the same vault to the new bot and adopt its files in 1 tap.",
+    "sec_vaults_title": "Vault Channels (Storage)",
+    "sec_vaults_body": "● <b>What is a Vault Channel?</b> It is a private Telegram channel where your bot stores uploaded files and delivers them to users when they open a download link.\n● Open «<b>🗄 Vaults</b>», tap «<b>➕ Add Bot as Channel Admin</b>», and add <b>your own created uploader bot</b> (not the current manager bot) with «<b>Post Messages</b>» enabled.\n● Next, tap «<b>➕ Register New Vault Channel</b>» and send any of these 3: a <b>forwarded message</b> from the channel (its numeric ID is detected automatically), its <b>numeric ID</b> (e.g. <code>-100...</code>, which you can easily get via @ShowChatIdBot), or a public channel <b>@username</b>.\n● Add <b>multiple vaults</b> per bot for backup and redundancy; if one channel is accidentally deleted or loses bot permissions, files are automatically delivered from the next healthy vault.\n● All your vault channels are saved under «<b>🗄 My Vaults</b>» separately from individual bots — whenever you replace or migrate to a new bot, attach the same vault and adopt its files in 1 tap.",
     "sec_uploads_btn": "Uploads, Packs & Links",
     "sec_uploads_title": "Uploading Files, Packs & Link Controls",
     "sec_uploads_body": "● <b>Button-Driven In-Bot Panel:</b> Send <code>/start</code> inside your own uploader bot to open a complete button-driven admin panel — no slash commands to memorize.\n● <b>Quick Upload (⚡):</b> Drop any file or multi-item gallery right into your bot for an instant link; galleries automatically bundle into one combined pack link.\n● <b>Guided Upload Wizard (🎛):</b> Tap «<b>🎛 Guided Upload</b>» to configure caption, password, max downloads, expiry, auto-delete, and forward protection step by step.\n● <b>Batch Pack Upload (📦):</b> Tap «<b>📦 Batch / Multi-File Pack Upload</b>» to combine multiple files or galleries into one link.\n● <b>Search by Link & File Manager:</b> Open «<b>📁 Files & Packs</b>» or tap «<b>🔍 Search by Link</b>» and paste any download link to edit or delete it immediately.",
