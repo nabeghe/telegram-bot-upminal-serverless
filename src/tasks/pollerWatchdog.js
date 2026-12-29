@@ -1,13 +1,26 @@
 import { db, kv, tasks } from 'sdk';
-import { eq } from 'sdk/db';
-import { managedBots } from '../../tgcloud/schema.js';
+import { eq, inArray, asc } from 'sdk/db';
+import { managedBots, broadcastJobs } from '../../tgcloud/schema.js';
 
 const HEARTBEAT_KEY = 'poller:heartbeat';
 const LOCK_KEY = 'poller:lease';
+const BROADCAST_STALE_SECONDS = 120;
+const MAX_BROADCAST_RECOVERIES_PER_TICK = 5;
+
+function toUnixSec(val) {
+  if (!val) return 0;
+  if (typeof val === 'number') return val > 1e12 ? Math.floor(val / 1000) : Math.floor(val);
+  const ms = new Date(val).getTime();
+  return Number.isFinite(ms) ? Math.floor(ms / 1000) : 0;
+}
 
 /**
  * Cron watchdog (`* * * * *`).
- * Ensures the adaptive `pollManagedBots` chain automatically recovers if ever interrupted.
+ * 1. Ensures the adaptive `pollManagedBots` chain automatically recovers if ever interrupted.
+ * 2. Recovers stalled `broadcast_jobs` (`running` or `queued` with stale `updatedAt` and no active KV lock)
+ *    since Telegram Serverless tasks run at-most-once with no automatic retries.
+ *
+ * Strictly bounded to at most 6 `tasks.enqueue` calls per run (1 poller + 5 broadcasts <= 10 limit).
  */
 export default async function pollerWatchdog() {
   const activeCount = await db.$count(managedBots, eq(managedBots.status, 'active'));
@@ -24,7 +37,44 @@ export default async function pollerWatchdog() {
     }
   }
 
+  let broadcastsRecovered = 0;
   try {
-    await kv.set('watchdog:heartbeat', { at: nowSec, activeBots: activeCount, restarted }, { ttl: 600 });
+    const activeJobs = await db
+      .select()
+      .from(broadcastJobs)
+      .where(inArray(broadcastJobs.status, ['running', 'queued']))
+      .orderBy(asc(broadcastJobs.id))
+      .limit(10)
+      .all();
+
+    for (const job of activeJobs) {
+      if (broadcastsRecovered >= MAX_BROADCAST_RECOVERIES_PER_TICK) break;
+      const lastTouchSec = toUnixSec(job.updatedAt) || toUnixSec(job.createdAt) || Number(job.startedAt || 0);
+      if (lastTouchSec > 0 && nowSec - lastTouchSec < BROADCAST_STALE_SECONDS) {
+        continue;
+      }
+
+      const lockVal = await kv.get(`broadcast:lock:${job.id}`).catch(() => null);
+      if (lockVal) continue;
+
+      await db
+        .update(broadcastJobs)
+        .set({ updatedAt: new Date() })
+        .where(eq(broadcastJobs.id, job.id))
+        .run();
+
+      await tasks.enqueue('runBroadcast', { jobId: job.id, trigger: 'watchdog' });
+      broadcastsRecovered++;
+    }
+  } catch (err) {
+    console.warn('Broadcast watchdog check failed:', err?.message || err);
+  }
+
+  try {
+    await kv.set(
+      'watchdog:heartbeat',
+      { at: nowSec, activeBots: activeCount, restarted, broadcastsRecovered },
+      { ttl: 600 },
+    );
   } catch {}
 }

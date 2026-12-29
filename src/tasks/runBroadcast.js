@@ -167,7 +167,7 @@ export default async function runBroadcast(input = {}, ctx = {}) {
             .where(eq(targetTable.id, row.id))
             .run();
         } else if (code === 429) {
-          retryDelay = Math.max(2, Number(err?.parameters?.retry_after || 5));
+          retryDelay = Math.max(2, Math.min(86400, Math.floor(Number(err?.parameters?.retry_after || 5))));
           cursorRowId = row.id - 1;
           hasMore = true;
           lastError = `429 Rate Limited (retry_after=${retryDelay}s)`;
@@ -217,7 +217,8 @@ export default async function runBroadcast(input = {}, ctx = {}) {
     await releaseLock();
 
     if (nextStatus === 'running' && hasMore) {
-      await tasks.enqueue(ctx?.task?.name || 'runBroadcast', { jobId }, { delay: retryDelay });
+      const safeDelay = Math.max(1, Math.min(86400, Math.floor(Number(retryDelay) || 1)));
+      await tasks.enqueue(ctx?.task?.name || 'runBroadcast', { jobId }, { delay: safeDelay });
     }
   } catch (err) {
     const errMsg = String(err?.description || err?.message || 'Broadcast worker error').slice(0, 250);
