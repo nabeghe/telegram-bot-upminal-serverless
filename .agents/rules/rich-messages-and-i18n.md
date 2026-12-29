@@ -4,6 +4,7 @@
    - Never send raw unformatted plain-text responses in the Manager Bot.
    - Use `RichMessage` (`src/core/ui/RichMessage.js`) with `parse_mode: 'HTML'`, `<blockquote>` / `<blockquote expandable>`, key-value cards, and `link_preview_options: { is_disabled: true }`.
    - Always escape user-provided strings with `escapeHtml()`.
+   - **List Bullet Character (Mandatory):** Always use `● ` (U+25CF Black Circle) instead of `• ` for bulleted list items in bot messages, cards, and help guides (keep `•` only for inline metadata separators like `@bot • active`).
 2. **Styled Keyboards & Navigation Row Ordering**:
    - Use `InlineKeyboard` / `ReplyKeyboard` builders from `src/core/ui/RichMessage.js`.
    - Apply semantic Bot API button styles (`primary` for main actions, `success` for confirmations/launch, `danger` for destructive actions), `copy_text` for download links, `web_app` for Admin Mini App, and `request_managed_bot` for creating Managed Bots.

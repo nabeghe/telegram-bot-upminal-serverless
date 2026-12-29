@@ -57,7 +57,7 @@ export class RichMessage {
     const lines = entries
       .filter((e) => e && e.label !== undefined)
       .map((e) => {
-        const icon = e.icon ? `${e.icon} ` : '• ';
+        const icon = e.icon ? `${e.icon} ` : '● ';
         const val = e.code
           ? `<code>${escapeHtml(e.value ?? '-')}</code>`
           : e.raw
