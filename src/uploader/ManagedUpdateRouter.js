@@ -16,12 +16,121 @@ import { rateLimiter } from '../core/limits/RateLimiter.js';
 import { mergeBotSettings, resolvePublicBotUsername } from '../services/ManagedBotService.js';
 import { formatUploaderMessage } from './MessageFormatter.js';
 import { generateBatchSecret } from './SecretGenerator.js';
-import { detectMedia, uploadHandler } from './UploadHandler.js';
+import { detectMedia, getMaxBatchFiles, uploadHandler } from './UploadHandler.js';
 import { forceJoinService } from './ForceJoinService.js';
 import { fileDeliveryService } from './FileDeliveryService.js';
 import { relayHandler } from './RelayHandler.js';
 
 export class ManagedUpdateRouter {
+  async processUpdates(bot, updates = [], platformSettings) {
+    let maxUpdateId = bot.lastUpdateId || 0;
+    let lastUpdateError = null;
+    if (!Array.isArray(updates) || updates.length === 0) {
+      return { maxUpdateId, lastUpdateError };
+    }
+
+    const client = new BotApiClient(bot.token);
+    const botSettings = mergeBotSettings(bot.settings, platformSettings);
+
+    for (let i = 0; i < updates.length; i++) {
+      const upd = updates[i];
+      const msg = upd?.message;
+
+      // Coalesce consecutive private-chat media messages sharing the same media_group_id
+      if (bot.role !== 'relay' && msg?.chat?.type === 'private' && msg.media_group_id && detectMedia(msg)) {
+        const groupId = String(msg.media_group_id);
+        const chatId = Number(msg.chat.id);
+        const grouped = [msg];
+        let lastIdx = i;
+        while (lastIdx + 1 < updates.length) {
+          const nextMsg = updates[lastIdx + 1]?.message;
+          if (
+            nextMsg?.chat?.type === 'private' &&
+            Number(nextMsg.chat.id) === chatId &&
+            String(nextMsg.media_group_id || '') === groupId &&
+            detectMedia(nextMsg)
+          ) {
+            grouped.push(nextMsg);
+            lastIdx += 1;
+          } else {
+            break;
+          }
+        }
+
+        try {
+          await this._handleMediaGroupMessages(bot, botSettings, platformSettings, client, grouped);
+        } catch (err) {
+          lastUpdateError = String(err?.description || err?.message || 'Media group handler error').slice(0, 250);
+          console.error(`Managed bot ${bot.botId} media_group ${groupId} error:`, lastUpdateError);
+        }
+
+        for (let k = i; k <= lastIdx; k++) {
+          if (updates[k].update_id > maxUpdateId) maxUpdateId = updates[k].update_id;
+        }
+        i = lastIdx;
+        continue;
+      }
+
+      try {
+        await this.processUpdate(bot, upd, platformSettings);
+        if (upd.update_id > maxUpdateId) maxUpdateId = upd.update_id;
+      } catch (err) {
+        lastUpdateError = String(err?.description || err?.message || 'Update handler error').slice(0, 250);
+        console.error(`Managed bot ${bot.botId} update ${upd.update_id} error:`, lastUpdateError);
+        if (upd.update_id > maxUpdateId) maxUpdateId = upd.update_id;
+      }
+    }
+
+    return { maxUpdateId, lastUpdateError };
+  }
+
+  async _handleMediaGroupMessages(bot, botSettings, platformSettings, client, messages) {
+    const first = messages[0];
+    if (!first?.from || first.chat?.type !== 'private') return;
+
+    const userRow = await this._upsertBotChat(bot.botId, first.chat, first.from, platformSettings?.defaultLang || 'fa');
+    const lang = normalizeLang(userRow.languageCode || platformSettings?.defaultLang || 'fa');
+    const chatId = first.chat.id;
+    const userId = first.from.id;
+
+    if (userRow.isBanned) {
+      await client.sendMessage({
+        chat_id: chatId,
+        ...richMessage().quote(i18n.t('uploader:banned', {}, lang)).build(),
+      });
+      return;
+    }
+
+    const canUpload = await this._canUpload(bot, userId);
+    if (!canUpload) {
+      const rl = await rateLimiter.check(`bot:${bot.botId}`, userId, platformSettings?.rateLimitPerMinute ?? 25);
+      if (!rl.allowed) {
+        await client.sendMessage({
+          chat_id: chatId,
+          ...richMessage().quote(i18n.t('core:errors.rate_limited', {}, lang)).build(),
+        });
+        return;
+      }
+      const fallback = formatUploaderMessage('default_user', { user_name: userRow.name }, botSettings, lang);
+      await client.sendMessage({ chat_id: chatId, ...richMessage().raw(fallback).build() });
+      return;
+    }
+
+    const activeBatchId = userRow.pendingPayload?.startsWith('batch:')
+      ? Number(userRow.pendingPayload.slice(6))
+      : null;
+
+    await uploadHandler.handleMediaGroup({
+      bot,
+      botSettings,
+      platformSettings,
+      client,
+      messages,
+      lang,
+      batchId: activeBatchId,
+    });
+  }
+
   async processUpdate(bot, update, platformSettings) {
     const client = new BotApiClient(bot.token);
     const botSettings = mergeBotSettings(bot.settings, platformSettings);
@@ -161,7 +270,7 @@ export class ManagedUpdateRouter {
       const activeBatchId = userRow.pendingPayload?.startsWith('batch:')
         ? Number(userRow.pendingPayload.slice(6))
         : null;
-      await uploadHandler.handle({ bot, botSettings, client, message, lang, batchId: activeBatchId });
+      await uploadHandler.handle({ bot, botSettings, platformSettings, client, message, lang, batchId: activeBatchId });
       return;
     }
 
@@ -218,7 +327,19 @@ export class ManagedUpdateRouter {
     }
 
     if (canUpload && text === '/batch') {
-      await this._startBatchSession({ bot, client, chatId, userId, lang });
+      await this._startBatchSession({ bot, platformSettings, client, chatId, userId, lang });
+      return;
+    }
+
+    if (canUpload && text === '/done' && userRow.pendingPayload?.startsWith('batch:')) {
+      const batchId = Number(userRow.pendingPayload.slice(6));
+      await this._finishBatchSession({ bot, client, chatId, batchId, lang });
+      return;
+    }
+
+    if (canUpload && text === '/cancel' && userRow.pendingPayload?.startsWith('batch:')) {
+      const batchId = Number(userRow.pendingPayload.slice(6));
+      await this._cancelBatchSession({ bot, client, chatId, batchId, lang });
       return;
     }
 
@@ -306,6 +427,7 @@ export class ManagedUpdateRouter {
       if (canUpload) {
         await this._startBatchSession({
           bot,
+          platformSettings,
           client,
           chatId: chat.id,
           userId: callbackQuery.from.id,
@@ -325,16 +447,7 @@ export class ManagedUpdateRouter {
 
     if (data.startsWith('batch:cancel:')) {
       const batchId = Number(data.split(':')[2]);
-      await db
-        .update(botChats)
-        .set({ pendingPayload: null, updatedAt: new Date() })
-        .where(and(eq(botChats.botId, bot.botId), eq(botChats.chatId, chat.id)))
-        .run();
-      await db.delete(botBatches).where(and(eq(botBatches.id, batchId), eq(botBatches.botId, bot.botId))).run();
-      await client.sendMessage({
-        chat_id: chat.id,
-        ...richMessage().text(i18n.t('core:nav.cancel', {}, lang)).build(),
-      });
+      await this._cancelBatchSession({ bot, client, chatId: chat.id, batchId, lang });
       await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
       return;
     }
@@ -530,7 +643,7 @@ export class ManagedUpdateRouter {
     return true;
   }
 
-  async _startBatchSession({ bot, client, chatId, userId, lang }) {
+  async _startBatchSession({ bot, platformSettings = null, client, chatId, userId, lang }) {
     const secret = generateBatchSecret(12);
     const inserted = await db
       .insert(botBatches)
@@ -553,6 +666,9 @@ export class ManagedUpdateRouter {
       .where(and(eq(botChats.botId, bot.botId), eq(botChats.chatId, chatId)))
       .run();
 
+    const maxBatchFiles = getMaxBatchFiles(platformSettings);
+    const maxLabel = maxBatchFiles > 0 ? String(maxBatchFiles) : '∞';
+
     const kb = inlineKeyboard()
       .button(i18n.t('core:nav.cancel', {}, lang), `batch:cancel:${batchId}`, { style: 'danger' })
       .row();
@@ -561,9 +677,24 @@ export class ManagedUpdateRouter {
       chat_id: chatId,
       ...richMessage()
         .header('📦', i18n.t('uploader:batch_started_title', {}, lang))
-        .quote(i18n.t('uploader:batch_started_desc', {}, lang))
+        .quote(i18n.t('uploader:batch_started_desc', { max: maxLabel }, lang))
         .build(),
       reply_markup: kb.buildMarkup(),
+    });
+  }
+
+  async _cancelBatchSession({ bot, client, chatId, batchId, lang }) {
+    await db
+      .update(botChats)
+      .set({ pendingPayload: null, updatedAt: new Date() })
+      .where(and(eq(botChats.botId, bot.botId), eq(botChats.chatId, chatId)))
+      .run();
+    if (batchId) {
+      await db.delete(botBatches).where(and(eq(botBatches.id, Number(batchId)), eq(botBatches.botId, bot.botId))).run();
+    }
+    await client.sendMessage({
+      chat_id: chatId,
+      ...richMessage().quote(i18n.t('uploader:batch_cancelled', {}, lang)).build(),
     });
   }
 

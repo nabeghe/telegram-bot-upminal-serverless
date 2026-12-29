@@ -1,11 +1,21 @@
-import { db } from 'sdk';
+import { db, kv } from 'sdk';
 import { eq, and, asc } from 'sdk/db';
 import { botVaultChannels, botFiles, botBatches, botFileVaultMessages } from '../../tgcloud/schema.js';
 import { richMessage, inlineKeyboard } from '../core/ui/RichMessage.js';
 import { i18n } from '../core/i18n/I18n.js';
-import { generateFileSecret } from './SecretGenerator.js';
+import { generateFileSecret, generateBatchSecret } from './SecretGenerator.js';
 import { formatUploaderMessage } from './MessageFormatter.js';
 import { getManagerBotUsername, resolvePublicBotUsername } from '../services/ManagedBotService.js';
+
+const MEDIA_GROUP_KV_TTL_SEC = 120;
+
+export function getMaxBatchFiles(platformSettings) {
+  const raw = platformSettings?.maxBatchFiles;
+  if (raw === undefined || raw === null) return 20;
+  const val = Number(raw);
+  if (!Number.isFinite(val) || val <= 0) return 0; // 0 = unlimited
+  return Math.floor(val);
+}
 
 export function detectMedia(message) {
   if (!message) return null;
@@ -21,43 +31,34 @@ export function detectMedia(message) {
 }
 
 export class UploadHandler {
-  async handle({ bot, botSettings, client, message, lang = 'fa', batchId = null }) {
-    const media = detectMedia(message);
-    if (!media) return false;
-
-    const chatId = message.chat.id;
-    const uploaderUserId = message.from.id;
-
-    const vaults = await db
+  async _loadActiveVaults(botId) {
+    return db
       .select()
       .from(botVaultChannels)
-      .where(and(eq(botVaultChannels.botId, bot.botId), eq(botVaultChannels.isActive, true)))
+      .where(and(eq(botVaultChannels.botId, botId), eq(botVaultChannels.isActive, true)))
       .orderBy(asc(botVaultChannels.sortOrder), asc(botVaultChannels.id))
       .all();
+  }
 
-    if (vaults.length === 0) {
-      const managerUsername = await getManagerBotUsername();
-      const payload = {
-        chat_id: chatId,
-        ...richMessage().quote(i18n.t('uploader:upload_no_vault', {}, lang)).build(),
-      };
-      if (managerUsername) {
-        const deepLink = `https://t.me/${managerUsername}?start=vaults_${bot.botId}`;
-        payload.reply_markup = inlineKeyboard()
-          .url(i18n.t('uploader:btn_add_vault_in_manager', {}, lang), deepLink, { style: 'primary' })
-          .row()
-          .buildMarkup();
-      }
-      await client.sendMessage(payload);
-      return true;
-    }
-
-    const statusMsg = await client.sendMessage({
+  async _sendNoVaultNotice(bot, client, chatId, lang) {
+    const managerUsername = await getManagerBotUsername();
+    const payload = {
       chat_id: chatId,
-      ...richMessage()
-        .raw(formatUploaderMessage('upload_processing', { file_name: media.fileName }, botSettings, lang))
-        .build(),
-    });
+      ...richMessage().quote(i18n.t('uploader:upload_no_vault', {}, lang)).build(),
+    };
+    if (managerUsername) {
+      const deepLink = `https://t.me/${managerUsername}?start=vaults_${bot.botId}`;
+      payload.reply_markup = inlineKeyboard()
+        .url(i18n.t('uploader:btn_add_vault_in_manager', {}, lang), deepLink, { style: 'primary' })
+        .row()
+        .buildMarkup();
+    }
+    await client.sendMessage(payload);
+  }
+
+  async _replicateMessage({ bot, client, vaults, chatId, uploaderUserId, message }) {
+    const media = detectMedia(message);
+    if (!media) return null;
 
     const replicated = [];
     for (let i = 0; i < vaults.length; i++) {
@@ -80,14 +81,7 @@ export class UploadHandler {
       }
     }
 
-    if (replicated.length === 0) {
-      await client.editMessageText({
-        chat_id: chatId,
-        message_id: statusMsg.message_id,
-        ...richMessage().quote(i18n.t('uploader:upload_failed', {}, lang)).build(),
-      });
-      return true;
-    }
+    if (replicated.length === 0) return null;
 
     const secret = generateFileSecret(12);
     const vaultStatus = replicated.length === vaults.length ? 'healthy' : 'degraded';
@@ -127,42 +121,132 @@ export class UploadHandler {
         .run();
     }
 
-    // If uploading inside an active Batch session, append to batch and show Finish button
-    if (batchId && fileId) {
-      const batch = await db.select().from(botBatches).where(eq(botBatches.id, Number(batchId))).get();
-      if (batch) {
-        const nextIds = [...(Array.isArray(batch.fileIds) ? batch.fileIds : []), fileId];
-        await db
-          .update(botBatches)
-          .set({ fileIds: nextIds })
-          .where(eq(botBatches.id, batch.id))
-          .run();
+    return { fileId, media, secret, replicatedCount: replicated.length };
+  }
 
-        const kb = inlineKeyboard()
-          .button(i18n.t('uploader:btn_batch_finish', { count: nextIds.length }, lang), `batch:finish:${batch.id}`, { style: 'success' })
-          .row()
-          .button(i18n.t('core:nav.cancel', {}, lang), `batch:cancel:${batch.id}`, { style: 'danger' })
-          .row();
+  _buildBatchControls(batchId, count, lang) {
+    return inlineKeyboard()
+      .button(i18n.t('uploader:btn_batch_finish', { count }, lang), `batch:finish:${batchId}`, { style: 'success' })
+      .row()
+      .button(i18n.t('core:nav.cancel', {}, lang), `batch:cancel:${batchId}`, { style: 'danger' })
+      .row()
+      .buildMarkup();
+  }
 
+  async _editOrSend(client, chatId, messageId, payload) {
+    if (messageId) {
+      try {
         await client.editMessageText({
           chat_id: chatId,
-          message_id: statusMsg.message_id,
-          ...richMessage()
-            .quote(i18n.t('uploader:batch_item_added', { count: nextIds.length, file_name: media.fileName }, lang))
-            .build(),
-          reply_markup: kb.buildMarkup(),
+          message_id: messageId,
+          ...payload,
         });
-        return true;
+        return messageId;
+      } catch {
+        // Fallback to sending a new message if message was deleted or unchanged
+      }
+    }
+    const sent = await client.sendMessage({ chat_id: chatId, ...payload });
+    return sent?.message_id || null;
+  }
+
+  async handle({ bot, botSettings, platformSettings = null, client, message, lang = 'fa', batchId = null }) {
+    const media = detectMedia(message);
+    if (!media) return false;
+
+    // Route gallery/album items through media_group_id handler so split polls also merge cleanly
+    if (message.media_group_id) {
+      return this.handleMediaGroup({
+        bot,
+        botSettings,
+        platformSettings,
+        client,
+        messages: [message],
+        lang,
+        batchId,
+      });
+    }
+
+    const chatId = message.chat.id;
+    const uploaderUserId = message.from.id;
+    const maxBatchFiles = getMaxBatchFiles(platformSettings);
+
+    // Enforce batch file cap BEFORE forwarding to vaults
+    let activeBatch = null;
+    if (batchId) {
+      activeBatch = await db.select().from(botBatches).where(eq(botBatches.id, Number(batchId))).get();
+      if (activeBatch) {
+        const currentCount = Array.isArray(activeBatch.fileIds) ? activeBatch.fileIds.length : 0;
+        if (maxBatchFiles > 0 && currentCount >= maxBatchFiles) {
+          await client.sendMessage({
+            chat_id: chatId,
+            ...richMessage()
+              .quote(i18n.t('uploader:batch_limit_reached', { count: currentCount, max: maxBatchFiles }, lang))
+              .build(),
+            reply_markup: this._buildBatchControls(activeBatch.id, currentCount, lang),
+          });
+          return true;
+        }
       }
     }
 
+    const vaults = await this._loadActiveVaults(bot.botId);
+    if (vaults.length === 0) {
+      await this._sendNoVaultNotice(bot, client, chatId, lang);
+      return true;
+    }
+
+    const statusMsg = await client.sendMessage({
+      chat_id: chatId,
+      ...richMessage()
+        .raw(formatUploaderMessage('upload_processing', { file_name: media.fileName }, botSettings, lang))
+        .build(),
+    });
+
+    const result = await this._replicateMessage({ bot, client, vaults, chatId, uploaderUserId, message });
+    if (!result || !result.fileId) {
+      await client.editMessageText({
+        chat_id: chatId,
+        message_id: statusMsg.message_id,
+        ...richMessage().quote(i18n.t('uploader:upload_failed', {}, lang)).build(),
+      });
+      return true;
+    }
+
+    // If uploading inside an active Batch session, append to batch and show Finish button
+    if (activeBatch) {
+      const nextIds = [...(Array.isArray(activeBatch.fileIds) ? activeBatch.fileIds : []), result.fileId];
+      await db
+        .update(botBatches)
+        .set({ fileIds: nextIds })
+        .where(eq(botBatches.id, activeBatch.id))
+        .run();
+
+      const maxLabel = maxBatchFiles > 0 ? String(maxBatchFiles) : '∞';
+      await client.editMessageText({
+        chat_id: chatId,
+        message_id: statusMsg.message_id,
+        ...richMessage()
+          .quote(
+            i18n.t(
+              'uploader:batch_item_added',
+              { count: nextIds.length, max: maxLabel, file_name: result.media.fileName },
+              lang,
+            ),
+          )
+          .build(),
+        reply_markup: this._buildBatchControls(activeBatch.id, nextIds.length, lang),
+      });
+      return true;
+    }
+
     const publicUsername = await resolvePublicBotUsername(bot);
-    const link = `https://t.me/${publicUsername}?start=${secret}`;
+    const link = `https://t.me/${publicUsername}?start=${result.secret}`;
     const successText = formatUploaderMessage(
       'upload_success',
       {
-        file_name: media.fileName,
-        vault_count: replicated.length,
+        file_name: result.media.fileName,
+        vault_count: result.replicatedCount,
         link,
       },
       botSettings,
@@ -179,6 +263,197 @@ export class UploadHandler {
       ...richMessage().raw(successText).build(),
       reply_markup: kb.buildMarkup(),
     });
+
+    return true;
+  }
+
+  async handleMediaGroup({ bot, botSettings, platformSettings = null, client, messages = [], lang = 'fa', batchId = null }) {
+    const validMessages = messages.filter((m) => detectMedia(m));
+    if (validMessages.length === 0) return false;
+
+    const firstMsg = validMessages[0];
+    const chatId = firstMsg.chat.id;
+    const uploaderUserId = firstMsg.from.id;
+    const mediaGroupId = String(firstMsg.media_group_id || '');
+    const maxBatchFiles = getMaxBatchFiles(platformSettings);
+    const maxLabel = maxBatchFiles > 0 ? String(maxBatchFiles) : '∞';
+
+    const vaults = await this._loadActiveVaults(bot.botId);
+    if (vaults.length === 0) {
+      await this._sendNoVaultNotice(bot, client, chatId, lang);
+      return true;
+    }
+
+    const mgKey = mediaGroupId ? `mg:${bot.botId}:${chatId}:${mediaGroupId}` : null;
+    const prevMg = mgKey ? await kv.get(mgKey).catch(() => null) : null;
+
+    // Case A: Gallery sent inside an active /batch session
+    if (batchId) {
+      const batch = await db.select().from(botBatches).where(eq(botBatches.id, Number(batchId))).get();
+      if (batch) {
+        const existingIds = Array.isArray(batch.fileIds) ? [...batch.fileIds] : [];
+        const remaining = maxBatchFiles > 0 ? Math.max(0, maxBatchFiles - existingIds.length) : validMessages.length;
+        const reuseStatusId = prevMg?.mode === 'batch' && prevMg?.batchId === batch.id ? prevMg.statusMsgId : null;
+
+        if (remaining === 0) {
+          await this._editOrSend(client, chatId, reuseStatusId, {
+            ...richMessage()
+              .quote(i18n.t('uploader:batch_limit_reached', { count: existingIds.length, max: maxBatchFiles }, lang))
+              .build(),
+            reply_markup: this._buildBatchControls(batch.id, existingIds.length, lang),
+          });
+          return true;
+        }
+
+        const toProcess = validMessages.slice(0, remaining);
+        let statusMsgId = reuseStatusId;
+        if (!statusMsgId) {
+          const sent = await client.sendMessage({
+            chat_id: chatId,
+            ...richMessage()
+              .quote(i18n.t('uploader:gallery_processing', { count: toProcess.length }, lang))
+              .build(),
+          });
+          statusMsgId = sent?.message_id || null;
+        }
+
+        const addedIds = [];
+        for (const msg of toProcess) {
+          const res = await this._replicateMessage({ bot, client, vaults, chatId, uploaderUserId, message: msg });
+          if (res?.fileId) addedIds.push(res.fileId);
+        }
+
+        if (addedIds.length === 0 && !reuseStatusId) {
+          await this._editOrSend(client, chatId, statusMsgId, {
+            ...richMessage().quote(i18n.t('uploader:upload_failed', {}, lang)).build(),
+          });
+          return true;
+        }
+
+        const nextIds = [...existingIds, ...addedIds];
+        await db.update(botBatches).set({ fileIds: nextIds }).where(eq(botBatches.id, batch.id)).run();
+
+        const prevAdded = prevMg?.mode === 'batch' && prevMg?.batchId === batch.id ? Number(prevMg.addedTotal || 0) : 0;
+        const prevSkipped = prevMg?.mode === 'batch' && prevMg?.batchId === batch.id ? Number(prevMg.skippedCount || 0) : 0;
+        const addedTotal = prevAdded + addedIds.length;
+        const skippedCount = prevSkipped + Math.max(0, validMessages.length - remaining);
+
+        let body = i18n.t(
+          'uploader:gallery_added_to_batch',
+          { added: addedTotal, count: nextIds.length, max: maxLabel },
+          lang,
+        );
+        if (skippedCount > 0 && maxBatchFiles > 0) {
+          body += `\n\n${i18n.t('uploader:gallery_partial_limit', { max: maxBatchFiles, skipped: skippedCount }, lang)}`;
+        }
+
+        statusMsgId = await this._editOrSend(client, chatId, statusMsgId, {
+          ...richMessage().quote(body).build(),
+          reply_markup: this._buildBatchControls(batch.id, nextIds.length, lang),
+        });
+
+        if (mgKey) {
+          await kv
+            .set(
+              mgKey,
+              { mode: 'batch', batchId: batch.id, statusMsgId, addedTotal, skippedCount },
+              { ttl: MEDIA_GROUP_KV_TTL_SEC },
+            )
+            .catch(() => {});
+        }
+        return true;
+      }
+    }
+
+    // Case B: Gallery sent OUTSIDE /batch -> Auto-Pack into a single b-<secret> link
+    let batch = null;
+    let statusMsgId = null;
+    if (prevMg?.mode === 'auto' && prevMg?.batchId) {
+      batch = await db.select().from(botBatches).where(eq(botBatches.id, Number(prevMg.batchId))).get();
+      if (batch) statusMsgId = prevMg.statusMsgId || null;
+    }
+
+    if (!batch) {
+      const secret = generateBatchSecret(12);
+      const inserted = await db
+        .insert(botBatches)
+        .values({
+          botId: bot.botId,
+          ownerUserId: bot.ownerUserId,
+          uploaderUserId,
+          secret,
+          fileIds: [],
+          isActive: true,
+        })
+        .returning({ id: botBatches.id, secret: botBatches.secret });
+
+      const newId = inserted?.[0]?.id;
+      if (!newId) return false;
+      batch = { id: newId, secret: inserted[0].secret || secret, fileIds: [] };
+    }
+
+    const existingIds = Array.isArray(batch.fileIds) ? [...batch.fileIds] : [];
+    const remaining = maxBatchFiles > 0 ? Math.max(0, maxBatchFiles - existingIds.length) : validMessages.length;
+    const toProcess = validMessages.slice(0, remaining);
+
+    if (!statusMsgId) {
+      const sent = await client.sendMessage({
+        chat_id: chatId,
+        ...richMessage()
+          .quote(i18n.t('uploader:gallery_processing', { count: Math.max(1, toProcess.length) }, lang))
+          .build(),
+      });
+      statusMsgId = sent?.message_id || null;
+    }
+
+    const addedIds = [];
+    for (const msg of toProcess) {
+      const res = await this._replicateMessage({ bot, client, vaults, chatId, uploaderUserId, message: msg });
+      if (res?.fileId) addedIds.push(res.fileId);
+    }
+
+    const nextIds = [...existingIds, ...addedIds];
+    if (nextIds.length === 0) {
+      await this._editOrSend(client, chatId, statusMsgId, {
+        ...richMessage().quote(i18n.t('uploader:upload_failed', {}, lang)).build(),
+      });
+      return true;
+    }
+
+    await db.update(botBatches).set({ fileIds: nextIds, isActive: true }).where(eq(botBatches.id, batch.id)).run();
+
+    const prevSkipped = prevMg?.mode === 'auto' && prevMg?.batchId === batch.id ? Number(prevMg.skippedCount || 0) : 0;
+    const skippedCount = prevSkipped + Math.max(0, validMessages.length - remaining);
+
+    const publicUsername = await resolvePublicBotUsername(bot);
+    const link = `https://t.me/${publicUsername}?start=${batch.secret}`;
+
+    let desc = i18n.t('uploader:gallery_ready_desc', { count: nextIds.length, link }, lang);
+    if (skippedCount > 0 && maxBatchFiles > 0) {
+      desc += `\n\n${i18n.t('uploader:gallery_partial_limit', { max: maxBatchFiles, skipped: skippedCount }, lang)}`;
+    }
+
+    const kb = inlineKeyboard()
+      .copy(i18n.t('uploader:btn_copy_link', {}, lang), link, { style: 'primary' })
+      .row();
+
+    statusMsgId = await this._editOrSend(client, chatId, statusMsgId, {
+      ...richMessage()
+        .header('🖼', i18n.t('uploader:gallery_ready_title', {}, lang))
+        .quote(desc, { raw: true })
+        .build(),
+      reply_markup: kb.buildMarkup(),
+    });
+
+    if (mgKey) {
+      await kv
+        .set(
+          mgKey,
+          { mode: 'auto', batchId: batch.id, statusMsgId, skippedCount },
+          { ttl: MEDIA_GROUP_KV_TTL_SEC },
+        )
+        .catch(() => {});
+    }
 
     return true;
   }

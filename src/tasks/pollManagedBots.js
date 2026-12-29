@@ -36,17 +36,9 @@ async function pollSingleBot(bot, platformSettings) {
     const hadUpdates = Array.isArray(updates) && updates.length > 0;
 
     if (hadUpdates) {
-      for (const upd of updates) {
-        try {
-          await managedUpdateRouter.processUpdate(bot, upd, platformSettings);
-          if (upd.update_id > maxUpdateId) maxUpdateId = upd.update_id;
-        } catch (err) {
-          lastUpdateError = String(err?.description || err?.message || 'Update handler error').slice(0, 250);
-          console.error(`Managed bot ${bot.botId} update ${upd.update_id} error:`, lastUpdateError);
-          // Advance offset only after logging error so one poison update cannot wedge the bot forever
-          if (upd.update_id > maxUpdateId) maxUpdateId = upd.update_id;
-        }
-      }
+      const res = await managedUpdateRouter.processUpdates(bot, updates, platformSettings);
+      if (res.maxUpdateId > maxUpdateId) maxUpdateId = res.maxUpdateId;
+      if (res.lastUpdateError) lastUpdateError = res.lastUpdateError;
     }
 
     // Adaptive polling interval: fast for recently active bots, slower for idle bots
