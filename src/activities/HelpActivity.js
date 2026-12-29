@@ -41,7 +41,7 @@ export class HelpActivity extends Activity {
     const sec = HELP_SECTIONS[secIndex];
     const msg = richMessage()
       .header(sec.icon, i18n.t(`manager:help.sec_${sec.id}_title`, {}, lang))
-      .quote(i18n.t(`manager:help.sec_${sec.id}_body`, {}, lang))
+      .quote(i18n.t(`manager:help.sec_${sec.id}_body`, {}, lang), { raw: true })
       .build();
 
     const kb = inlineKeyboard();

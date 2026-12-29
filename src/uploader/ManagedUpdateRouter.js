@@ -514,7 +514,7 @@ export class ManagedUpdateRouter {
 
       await client.sendMessage({
         chat_id: chatId,
-        ...richMessage().quote(i18n.t('uploader:password_prompt', {}, lang)).build(),
+        ...richMessage().quote(i18n.t('uploader:password_prompt', {}, lang), { raw: true }).build(),
       });
       return true;
     }
