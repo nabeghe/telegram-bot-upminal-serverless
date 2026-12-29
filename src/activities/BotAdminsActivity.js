@@ -5,6 +5,12 @@ import { Activity } from '../core/activity/Activity.js';
 import { i18n } from '../core/i18n/I18n.js';
 import { richMessage, inlineKeyboard, replyKeyboard, removeKeyboard } from '../core/ui/RichMessage.js';
 import { BotApiClient } from '../core/telegram/BotApiClient.js';
+import {
+  BOT_ADMIN_PERMISSIONS,
+  BOT_ADMIN_PERM_ICONS,
+  DEFAULT_SUBADMIN_PERMISSIONS,
+  normalizeBotAdminPermissions,
+} from '../core/auth/BotAdminPermissions.js';
 
 export class BotAdminsActivity extends Activity {
   constructor() {
@@ -35,6 +41,57 @@ export class BotAdminsActivity extends Activity {
       return { ...msg, keyboard: kb.buildRows() };
     }
 
+    if (this.state.adminRowId) {
+      const row = await db
+        .select()
+        .from(botAdmins)
+        .where(and(eq(botAdmins.id, Number(this.state.adminRowId)), eq(botAdmins.botId, bot.botId)))
+        .get();
+      if (row) {
+        const perms = new Set(normalizeBotAdminPermissions(row.permissions));
+        const isActive = row.canUpload !== false;
+        const uploadedCount = await db.$count(
+          botFiles,
+          and(eq(botFiles.botId, bot.botId), eq(botFiles.uploaderUserId, Number(row.userId))),
+        );
+
+        const msg = richMessage()
+          .header('👮', row.label || String(row.userId))
+          .card([
+            { icon: '🆔', label: 'ID', value: row.userId, code: true },
+            { icon: '📡', label: i18n.t('manager:files.label_status', {}, lang), value: i18n.t(`core:status.${isActive ? 'enabled' : 'disabled'}`, {}, lang) },
+            { icon: '📁', label: i18n.t('manager:bots.label_files', {}, lang), value: uploadedCount },
+          ])
+          .text(i18n.t('uploader:panel.admins_perm_hint', {}, lang))
+          .build();
+
+        const kb = inlineKeyboard()
+          .button(
+            isActive ? i18n.t('uploader:panel.btn_admin_disable', {}, lang) : i18n.t('uploader:panel.btn_admin_enable', {}, lang),
+            `badmin:active:${row.id}`,
+            { style: isActive ? undefined : 'success' },
+          )
+          .row();
+
+        for (const perm of BOT_ADMIN_PERMISSIONS) {
+          const checked = perms.has(perm) ? '✅' : '⬜️';
+          const icon = BOT_ADMIN_PERM_ICONS[perm] || '';
+          kb.button(`${checked} ${icon} ${i18n.t(`uploader:perms.${perm}`, {}, lang)}`, `badmin:perm:${row.id}:${perm}`).row();
+        }
+
+        kb.button(i18n.t('uploader:panel.preset_uploader', {}, lang), `badmin:preset:${row.id}:uploader`)
+          .button(i18n.t('uploader:panel.preset_full', {}, lang), `badmin:preset:${row.id}:full`, { style: 'primary' })
+          .row()
+          .button(i18n.t('manager:bot_admins.btn_remove', {}, lang), `badmin:del:${row.id}`, { style: 'danger' })
+          .row()
+          .button(i18n.t('core:nav.back', {}, lang), 'badmin:list')
+          .row();
+
+        return { ...msg, keyboard: kb.buildRows() };
+      }
+      this.state.adminRowId = null;
+    }
+
     const list = await db.select().from(botAdmins).where(eq(botAdmins.botId, bot.botId)).all();
     const msgBuilder = richMessage()
       .header('👮', i18n.t('manager:bot_admins.title', { username: bot.username }, lang))
@@ -45,13 +102,10 @@ export class BotAdminsActivity extends Activity {
       msgBuilder.quote(i18n.t('manager:bot_admins.empty', {}, lang));
     } else {
       for (const a of list) {
-        const uploadedCount = await db.$count(
-          botFiles,
-          and(eq(botFiles.botId, bot.botId), eq(botFiles.uploaderUserId, Number(a.userId))),
-        );
-        const badge = a.canUpload ? '🟢' : '⚪️';
-        const display = `${badge} ${a.label || a.userId} (${uploadedCount}📁)`;
-        kb.button(display, `badmin:toggle:${a.id}`)
+        const badge = a.canUpload !== false ? '🟢' : '⚪️';
+        const perms = normalizeBotAdminPermissions(a.permissions);
+        const display = `${badge} ${a.label || a.userId} (${perms.length}/${BOT_ADMIN_PERMISSIONS.length}🔑)`;
+        kb.button(display, `badmin:open:${a.id}`)
           .button('🗑', `badmin:del:${a.id}`, { style: 'danger' })
           .row();
       }
@@ -102,7 +156,17 @@ export class BotAdminsActivity extends Activity {
       await ctx.navigation.rerender(ctx.chatId, ctx);
       return true;
     }
-    if (data.startsWith('badmin:toggle:')) {
+    if (data === 'badmin:list') {
+      await ctx.navigation.updateState(ctx.chatId, { adminRowId: null, step: null });
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
+    if (data.startsWith('badmin:open:')) {
+      await ctx.navigation.updateState(ctx.chatId, { adminRowId: Number(data.split(':')[2]), step: null });
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
+    if (data.startsWith('badmin:active:') || data.startsWith('badmin:toggle:')) {
       const id = Number(data.split(':')[2]);
       const row = await db
         .select()
@@ -110,14 +174,46 @@ export class BotAdminsActivity extends Activity {
         .where(and(eq(botAdmins.id, id), eq(botAdmins.botId, bot.botId)))
         .get();
       if (row) {
-        await db.update(botAdmins).set({ canUpload: !row.canUpload }).where(eq(botAdmins.id, id)).run();
+        await db.update(botAdmins).set({ canUpload: !(row.canUpload !== false) }).where(eq(botAdmins.id, id)).run();
       }
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
+    if (data.startsWith('badmin:perm:')) {
+      const parts = data.split(':');
+      const id = Number(parts[2]);
+      const perm = parts[3];
+      const row = await db
+        .select()
+        .from(botAdmins)
+        .where(and(eq(botAdmins.id, id), eq(botAdmins.botId, bot.botId)))
+        .get();
+      if (row && BOT_ADMIN_PERMISSIONS.includes(perm)) {
+        const cur = new Set(normalizeBotAdminPermissions(row.permissions));
+        if (cur.has(perm)) cur.delete(perm);
+        else cur.add(perm);
+        await db.update(botAdmins).set({ permissions: Array.from(cur) }).where(eq(botAdmins.id, id)).run();
+      }
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
+    if (data.startsWith('badmin:preset:')) {
+      const parts = data.split(':');
+      const id = Number(parts[2]);
+      const preset = parts[3];
+      const nextPerms = preset === 'full' ? [...BOT_ADMIN_PERMISSIONS] : [...DEFAULT_SUBADMIN_PERMISSIONS];
+      await db
+        .update(botAdmins)
+        .set({ canUpload: true, permissions: nextPerms })
+        .where(and(eq(botAdmins.id, id), eq(botAdmins.botId, bot.botId)))
+        .run();
       await ctx.navigation.rerender(ctx.chatId, ctx);
       return true;
     }
     if (data.startsWith('badmin:del:')) {
       const id = Number(data.split(':')[2]);
       await db.delete(botAdmins).where(and(eq(botAdmins.id, id), eq(botAdmins.botId, bot.botId))).run();
+      await ctx.navigation.updateState(ctx.chatId, { adminRowId: null });
       await ctx.navigation.rerender(ctx.chatId, ctx);
       return true;
     }

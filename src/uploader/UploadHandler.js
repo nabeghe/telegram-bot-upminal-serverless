@@ -150,7 +150,7 @@ export class UploadHandler {
     return sent?.message_id || null;
   }
 
-  async handle({ bot, botSettings, platformSettings = null, client, message, lang = 'fa', batchId = null }) {
+  async handle({ bot, botSettings, platformSettings = null, client, message, lang = 'fa', batchId = null, showManageButton = false }) {
     const media = detectMedia(message);
     if (!media) return false;
 
@@ -164,6 +164,7 @@ export class UploadHandler {
         messages: [message],
         lang,
         batchId,
+        showManageButton,
       });
     }
 
@@ -256,6 +257,11 @@ export class UploadHandler {
     const kb = inlineKeyboard()
       .copy(i18n.t('uploader:btn_copy_link', {}, lang), link, { style: 'primary' })
       .row();
+    if (showManageButton && result.fileId) {
+      kb.button(i18n.t('uploader:panel.btn_manage_item', {}, lang), `adm:file:open:${result.fileId}`)
+        .button(i18n.t('uploader:panel.btn_home', {}, lang), 'adm:home')
+        .row();
+    }
 
     await client.editMessageText({
       chat_id: chatId,
@@ -267,7 +273,7 @@ export class UploadHandler {
     return true;
   }
 
-  async handleMediaGroup({ bot, botSettings, platformSettings = null, client, messages = [], lang = 'fa', batchId = null }) {
+  async handleMediaGroup({ bot, botSettings, platformSettings = null, client, messages = [], lang = 'fa', batchId = null, showManageButton = false }) {
     const validMessages = messages.filter((m) => detectMedia(m));
     if (validMessages.length === 0) return false;
 
@@ -436,6 +442,11 @@ export class UploadHandler {
     const kb = inlineKeyboard()
       .copy(i18n.t('uploader:btn_copy_link', {}, lang), link, { style: 'primary' })
       .row();
+    if (showManageButton && batch.id) {
+      kb.button(i18n.t('uploader:panel.btn_manage_item', {}, lang), `adm:pack:open:${batch.id}`)
+        .button(i18n.t('uploader:panel.btn_home', {}, lang), 'adm:home')
+        .row();
+    }
 
     statusMsgId = await this._editOrSend(client, chatId, statusMsgId, {
       ...richMessage()
@@ -456,6 +467,86 @@ export class UploadHandler {
     }
 
     return true;
+  }
+
+  /**
+   * Uploads a single file or gallery as an inactive draft for the Guided Upload Wizard.
+   */
+  async uploadDraftForWizard({ bot, platformSettings = null, client, messages = [], lang = 'fa' }) {
+    const validMessages = messages.filter((m) => detectMedia(m));
+    if (validMessages.length === 0) return null;
+
+    const firstMsg = validMessages[0];
+    const chatId = firstMsg.chat.id;
+    const uploaderUserId = firstMsg.from.id;
+    const maxBatchFiles = getMaxBatchFiles(platformSettings);
+
+    const vaults = await this._loadActiveVaults(bot.botId);
+    if (vaults.length === 0) {
+      await this._sendNoVaultNotice(bot, client, chatId, lang);
+      return null;
+    }
+
+    const statusMsg = await client.sendMessage({
+      chat_id: chatId,
+      ...richMessage()
+        .quote(i18n.t('uploader:gallery_processing', { count: validMessages.length }, lang))
+        .build(),
+    });
+
+    const limit = maxBatchFiles > 0 ? Math.min(validMessages.length, maxBatchFiles) : validMessages.length;
+    const toProcess = validMessages.slice(0, limit);
+    const replicated = [];
+    for (const msg of toProcess) {
+      const res = await this._replicateMessage({ bot, client, vaults, chatId, uploaderUserId, message: msg });
+      if (res?.fileId) replicated.push(res);
+    }
+
+    if (replicated.length === 0) {
+      await this._editOrSend(client, chatId, statusMsg?.message_id, {
+        ...richMessage().quote(i18n.t('uploader:upload_failed', {}, lang)).build(),
+      });
+      return null;
+    }
+
+    if (replicated.length === 1 && !firstMsg.media_group_id) {
+      const one = replicated[0];
+      await db.update(botFiles).set({ isActive: false }).where(eq(botFiles.id, one.fileId)).run();
+      return {
+        targetType: 'file',
+        targetId: one.fileId,
+        fileName: one.media.fileName,
+        fileCount: 1,
+        secret: one.secret,
+        caption: firstMsg.caption || null,
+      };
+    }
+
+    const secret = generateBatchSecret(12);
+    const fileIds = replicated.map((r) => r.fileId);
+    const inserted = await db
+      .insert(botBatches)
+      .values({
+        botId: bot.botId,
+        ownerUserId: bot.ownerUserId,
+        uploaderUserId,
+        secret,
+        fileIds,
+        isActive: false,
+      })
+      .returning({ id: botBatches.id, secret: botBatches.secret });
+
+    const batchId = inserted?.[0]?.id;
+    if (!batchId) return null;
+
+    return {
+      targetType: 'batch',
+      targetId: batchId,
+      fileName: `${fileIds.length} files`,
+      fileCount: fileIds.length,
+      secret: inserted[0].secret || secret,
+      caption: null,
+    };
   }
 }
 

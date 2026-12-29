@@ -20,6 +20,8 @@ import { detectMedia, getMaxBatchFiles, uploadHandler } from './UploadHandler.js
 import { forceJoinService } from './ForceJoinService.js';
 import { fileDeliveryService } from './FileDeliveryService.js';
 import { relayHandler } from './RelayHandler.js';
+import { resolveBotAdminAccess, hasBotPerm } from '../core/auth/BotAdminPermissions.js';
+import { inBotAdminPanel } from './InBotAdminPanel.js';
 
 export class ManagedUpdateRouter {
   async processUpdates(bot, updates = [], platformSettings) {
@@ -101,7 +103,8 @@ export class ManagedUpdateRouter {
       return;
     }
 
-    const canUpload = await this._canUpload(bot, userId);
+    const access = await resolveBotAdminAccess(bot, userId);
+    const canUpload = hasBotPerm(access, 'upload');
     if (!canUpload) {
       const rl = await rateLimiter.check(`bot:${bot.botId}`, userId, platformSettings?.rateLimitPerMinute ?? 25);
       if (!rl.allowed) {
@@ -116,6 +119,18 @@ export class ManagedUpdateRouter {
       return;
     }
 
+    if (userRow.pendingPayload === 'adm:wiz') {
+      const handled = await inBotAdminPanel.handleWizardMedia({
+        bot,
+        platformSettings,
+        client,
+        chatId,
+        messages,
+        lang,
+      });
+      if (handled) return;
+    }
+
     const activeBatchId = userRow.pendingPayload?.startsWith('batch:')
       ? Number(userRow.pendingPayload.slice(6))
       : null;
@@ -128,6 +143,7 @@ export class ManagedUpdateRouter {
       messages,
       lang,
       batchId: activeBatchId,
+      showManageButton: hasBotPerm(access, 'files'),
     });
   }
 
@@ -251,10 +267,11 @@ export class ManagedUpdateRouter {
       return;
     }
 
-    const canUpload = await this._canUpload(bot, userId);
+    const access = await resolveBotAdminAccess(bot, userId);
+    const canUpload = hasBotPerm(access, 'upload');
 
-    // Rate limit non-uploader regular users via sdk/cache
-    if (!canUpload) {
+    // Rate limit non-admin regular users via sdk/cache
+    if (!access.isActive) {
       const rl = await rateLimiter.check(`bot:${bot.botId}`, userId, platformSettings?.rateLimitPerMinute ?? 25);
       if (!rl.allowed) {
         await client.sendMessage({
@@ -265,18 +282,9 @@ export class ManagedUpdateRouter {
       }
     }
 
-    // 1. Authorized uploader sending media -> upload to vaults (or append to active batch)
-    if (canUpload && detectMedia(message)) {
-      const activeBatchId = userRow.pendingPayload?.startsWith('batch:')
-        ? Number(userRow.pendingPayload.slice(6))
-        : null;
-      await uploadHandler.handle({ bot, botSettings, platformSettings, client, message, lang, batchId: activeBatchId });
-      return;
-    }
-
     const text = (message.text || '').trim();
 
-    // 2. `/start f-<secret>` or `/start b-<secret>` deep-link retrieval
+    // 0. `/start` always takes precedence (deep-link retrieval OR reset to Admin Panel / Welcome)
     if (text.startsWith('/start')) {
       const payload = text.split(/\s+/)[1] || '';
       if (payload.startsWith('f-') || payload.startsWith('b-')) {
@@ -295,7 +303,6 @@ export class ManagedUpdateRouter {
         return;
       }
 
-      // Plain /start clears any pending password/batch state and shows welcome + buttons
       if (userRow.pendingPayload) {
         await db
           .update(botChats)
@@ -303,25 +310,57 @@ export class ManagedUpdateRouter {
           .where(and(eq(botChats.botId, bot.botId), eq(botChats.chatId, chatId)))
           .run();
       }
-      const key = canUpload ? 'admin_help' : 'welcome';
+
+      if (access.isActive) {
+        await inBotAdminPanel.renderHome({ bot, client, chatId, access, lang });
+        return;
+      }
+
       const replyText = formatUploaderMessage(
-        key,
+        'welcome',
         { user_name: userRow.name, bot_username: bot.username },
         botSettings,
         lang,
       );
-      const kb = inlineKeyboard();
-      if (canUpload) {
-        kb.button(i18n.t('uploader:btn_batch_start', {}, lang), 'batch:start', { style: 'success' })
-          .row()
-          .button(i18n.t('uploader:btn_my_files', {}, lang), 'myfiles', { style: 'primary' })
-          .row();
-      }
-      kb.button(i18n.t('core:lang.switch_btn', {}, lang), 'lang:toggle').row();
+      const kb = inlineKeyboard()
+        .button(i18n.t('core:lang.switch_btn', {}, lang), 'lang:toggle')
+        .row();
       await client.sendMessage({
         chat_id: chatId,
         ...richMessage().raw(replyText).build(),
         reply_markup: kb.buildMarkup(),
+      });
+      return;
+    }
+
+    // 0.5 Pending In-Bot Admin Panel flow (wizard, link search, edit field, add sub-admin)
+    if (access.isActive && userRow.pendingPayload?.startsWith('adm:')) {
+      const handled = await inBotAdminPanel.handlePendingMessage({
+        bot,
+        platformSettings,
+        client,
+        message,
+        userRow,
+        access,
+        lang,
+      });
+      if (handled) return;
+    }
+
+    // 1. Authorized uploader sending media -> quick upload to vaults (or append to active batch)
+    if (canUpload && detectMedia(message)) {
+      const activeBatchId = userRow.pendingPayload?.startsWith('batch:')
+        ? Number(userRow.pendingPayload.slice(6))
+        : null;
+      await uploadHandler.handle({
+        bot,
+        botSettings,
+        platformSettings,
+        client,
+        message,
+        lang,
+        batchId: activeBatchId,
+        showManageButton: hasBotPerm(access, 'files'),
       });
       return;
     }
@@ -333,7 +372,14 @@ export class ManagedUpdateRouter {
 
     if (canUpload && text === '/done' && userRow.pendingPayload?.startsWith('batch:')) {
       const batchId = Number(userRow.pendingPayload.slice(6));
-      await this._finishBatchSession({ bot, client, chatId, batchId, lang });
+      await this._finishBatchSession({
+        bot,
+        client,
+        chatId,
+        batchId,
+        lang,
+        showManageButton: hasBotPerm(access, 'files'),
+      });
       return;
     }
 
@@ -343,7 +389,7 @@ export class ManagedUpdateRouter {
       return;
     }
 
-    if (canUpload && text === '/myfiles') {
+    if (hasBotPerm(access, 'files') && text === '/myfiles') {
       await this._sendRecentUploaderFiles({ bot, client, chatId, userId, lang });
       return;
     }
@@ -422,9 +468,15 @@ export class ManagedUpdateRouter {
       return;
     }
 
+    if (data.startsWith('adm:')) {
+      const access = await resolveBotAdminAccess(bot, callbackQuery.from.id);
+      await inBotAdminPanel.handleCallback({ bot, client, callbackQuery, access, lang });
+      return;
+    }
+
     if (data === 'batch:start') {
-      const canUpload = await this._canUpload(bot, callbackQuery.from.id);
-      if (canUpload) {
+      const access = await resolveBotAdminAccess(bot, callbackQuery.from.id);
+      if (hasBotPerm(access, 'upload')) {
         await this._startBatchSession({
           bot,
           platformSettings,
@@ -440,7 +492,15 @@ export class ManagedUpdateRouter {
 
     if (data.startsWith('batch:finish:')) {
       const batchId = Number(data.split(':')[2]);
-      await this._finishBatchSession({ bot, client, chatId: chat.id, batchId, lang });
+      const access = await resolveBotAdminAccess(bot, callbackQuery.from.id);
+      await this._finishBatchSession({
+        bot,
+        client,
+        chatId: chat.id,
+        batchId,
+        lang,
+        showManageButton: hasBotPerm(access, 'files'),
+      });
       await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
       return;
     }
@@ -453,8 +513,8 @@ export class ManagedUpdateRouter {
     }
 
     if (data === 'myfiles') {
-      const canUpload = await this._canUpload(bot, callbackQuery.from.id);
-      if (canUpload) {
+      const access = await resolveBotAdminAccess(bot, callbackQuery.from.id);
+      if (hasBotPerm(access, 'files')) {
         await this._sendRecentUploaderFiles({
           bot,
           client,
@@ -488,27 +548,37 @@ export class ManagedUpdateRouter {
           .run();
       }
 
-      const canUpload = await this._canUpload(bot, callbackQuery.from.id);
-      const key = canUpload ? 'admin_help' : 'welcome';
-      const replyText = formatUploaderMessage(
-        key,
-        { user_name: userRow.name, bot_username: bot.username },
-        { ...botSettings, language: nextLang },
-        nextLang,
-      );
-      const kb = inlineKeyboard()
-        .button(i18n.t('core:lang.switch_btn', {}, nextLang), 'lang:toggle')
-        .row();
+      const access = await resolveBotAdminAccess(bot, callbackQuery.from.id);
+      if (access.isActive) {
+        await inBotAdminPanel.renderHome({
+          bot,
+          client,
+          chatId: chat.id,
+          access,
+          lang: nextLang,
+          messageId: callbackQuery.message?.message_id || null,
+        });
+      } else {
+        const replyText = formatUploaderMessage(
+          'welcome',
+          { user_name: userRow.name, bot_username: bot.username },
+          { ...botSettings, language: nextLang },
+          nextLang,
+        );
+        const kb = inlineKeyboard()
+          .button(i18n.t('core:lang.switch_btn', {}, nextLang), 'lang:toggle')
+          .row();
 
-      if (callbackQuery.message?.message_id) {
-        try {
-          await client.editMessageText({
-            chat_id: chat.id,
-            message_id: callbackQuery.message.message_id,
-            ...richMessage().raw(replyText).build(),
-            reply_markup: kb.buildMarkup(),
-          });
-        } catch {}
+        if (callbackQuery.message?.message_id) {
+          try {
+            await client.editMessageText({
+              chat_id: chat.id,
+              message_id: callbackQuery.message.message_id,
+              ...richMessage().raw(replyText).build(),
+              reply_markup: kb.buildMarkup(),
+            });
+          } catch {}
+        }
       }
 
       await client.answerCallbackQuery({
@@ -698,7 +768,7 @@ export class ManagedUpdateRouter {
     });
   }
 
-  async _finishBatchSession({ bot, client, chatId, batchId, lang }) {
+  async _finishBatchSession({ bot, client, chatId, batchId, lang, showManageButton = false }) {
     await db
       .update(botChats)
       .set({ pendingPayload: null, updatedAt: new Date() })
@@ -727,6 +797,11 @@ export class ManagedUpdateRouter {
     const kb = inlineKeyboard()
       .copy(i18n.t('uploader:btn_copy_link', {}, lang), link, { style: 'primary' })
       .row();
+    if (showManageButton) {
+      kb.button(i18n.t('uploader:panel.btn_manage_item', {}, lang), `adm:pack:open:${batch.id}`)
+        .button(i18n.t('uploader:panel.btn_home', {}, lang), 'adm:home')
+        .row();
+    }
 
     await client.sendMessage({
       chat_id: chatId,
