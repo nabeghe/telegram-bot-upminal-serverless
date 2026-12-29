@@ -20,7 +20,7 @@ import { i18n, normalizeLang } from '../core/i18n/I18n.js';
 
 export const DEFAULT_BOT_SETTINGS = {
   autoDeleteSeconds: null, // null = inherit platform default; 0 = disabled
-  lastAutoDeleteSeconds: 60, // remembered when toggled off
+  lastAutoDeleteSeconds: 30, // remembered when toggled off
   protectContent: false, // default false = forwarding/saving allowed
   forceJoinCacheTtl: null, // null = inherit platform default
   language: 'fa',
@@ -45,8 +45,8 @@ export function mergeBotSettings(raw = {}, platformSettings = {}) {
     autoDeleteSeconds:
       base.autoDeleteSeconds !== null && base.autoDeleteSeconds !== undefined
         ? Number(base.autoDeleteSeconds)
-        : Number(platformSettings.defaultAutoDeleteSeconds ?? 60),
-    lastAutoDeleteSeconds: Number(base.lastAutoDeleteSeconds || platformSettings.defaultAutoDeleteSeconds || 60),
+        : Number(platformSettings.defaultAutoDeleteSeconds ?? 30),
+    lastAutoDeleteSeconds: Number(base.lastAutoDeleteSeconds || platformSettings.defaultAutoDeleteSeconds || 30),
     protectContent: Boolean(base.protectContent ?? false),
     forceJoinCacheTtl:
       base.forceJoinCacheTtl !== null && base.forceJoinCacheTtl !== undefined

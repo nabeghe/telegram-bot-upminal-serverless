@@ -181,7 +181,7 @@ async function main() {
     'process.env.DEFAULT_LANG': JSON.stringify(envVars.DEFAULT_LANG || 'fa'),
     'process.env.POLL_INTERVAL_SECONDS': JSON.stringify(envVars.POLL_INTERVAL_SECONDS || '2'),
     'process.env.MAX_BOTS_PER_USER': JSON.stringify(envVars.MAX_BOTS_PER_USER || '3'),
-    'process.env.DEFAULT_AUTO_DELETE_SECONDS': JSON.stringify(envVars.DEFAULT_AUTO_DELETE_SECONDS || '60'),
+    'process.env.DEFAULT_AUTO_DELETE_SECONDS': JSON.stringify(envVars.DEFAULT_AUTO_DELETE_SECONDS || '30'),
     'process.env.FACTORY_RESET_PASSWORD': JSON.stringify(envVars.FACTORY_RESET_PASSWORD || ''),
   };
 

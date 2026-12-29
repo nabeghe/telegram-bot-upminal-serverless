@@ -217,7 +217,7 @@
     "btn_delete_notice": "⚠️ Auto-Delete Notice",
     "btn_fj_msg": "📢 Force-Join Prompt",
     "btn_upload_ok": "✅ Upload Success Text",
-    "ask_auto_delete": "Send default auto-delete delay in seconds (0 = disabled, e.g. 60):",
+    "ask_auto_delete": "Send default auto-delete delay in seconds (0 = disabled, e.g. 30):",
     "ask_template": "Send the new text for «{field}».\nAvailable variables: {vars}\nSend 'reset' to restore the default.",
     "saved_ok": "✅ Settings saved."
   },

@@ -143,7 +143,7 @@ export class BotSettingsActivity extends Activity {
           current.lastAutoDeleteSeconds = merged.autoDeleteSeconds;
           current.autoDeleteSeconds = 0;
         } else {
-          current.autoDeleteSeconds = Math.max(10, Number(current.lastAutoDeleteSeconds || platform.defaultAutoDeleteSeconds || 60));
+          current.autoDeleteSeconds = Math.max(10, Number(current.lastAutoDeleteSeconds || platform.defaultAutoDeleteSeconds || 30));
         }
       } else {
         current.protectContent = !merged.protectContent;

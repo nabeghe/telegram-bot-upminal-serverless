@@ -14,7 +14,7 @@ export const DEFAULT_PLATFORM_SETTINGS = {
   maxVaultsPerBot: 5,
   maxForceJoinPerBot: 5,
   maxBatchFiles: 20,
-  defaultAutoDeleteSeconds: Number(process.env.DEFAULT_AUTO_DELETE_SECONDS || 60),
+  defaultAutoDeleteSeconds: Number(process.env.DEFAULT_AUTO_DELETE_SECONDS || 30),
   defaultForceJoinCacheTtl: 180,
   globalForceJoinCacheTtl: 180,
   rateLimitPerMinute: 25,
