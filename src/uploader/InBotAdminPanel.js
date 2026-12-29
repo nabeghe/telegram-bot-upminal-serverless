@@ -541,8 +541,8 @@ export class InBotAdminPanel {
       kb.button(i18n.t('manager:files.btn_delete', {}, lang), `${pfx}:del:${item.id}`, { style: 'danger' });
     }
     kb.row()
-      .button(i18n.t('uploader:panel.btn_back_list', {}, lang), `adm:files:${isPack ? 'b' : 'f'}:0`)
       .button(i18n.t('uploader:panel.btn_home', {}, lang), 'adm:home')
+      .button(i18n.t('uploader:panel.btn_back_list', {}, lang), `adm:files:${isPack ? 'b' : 'f'}:0`)
       .row();
 
     const title = isPack
@@ -654,8 +654,8 @@ export class InBotAdminPanel {
       .row()
       .button(i18n.t('manager:bot_admins.btn_remove', {}, lang), `adm:admins:del:${row.id}`, { style: 'danger' })
       .row()
-      .button(i18n.t('core:nav.back', {}, lang), 'adm:admins:0')
       .button(i18n.t('uploader:panel.btn_home', {}, lang), 'adm:home')
+      .button(i18n.t('core:nav.back', {}, lang), 'adm:admins:0')
       .row();
 
     await this._editOrSend(client, chatId, messageId, {

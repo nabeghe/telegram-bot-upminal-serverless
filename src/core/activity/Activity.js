@@ -58,8 +58,8 @@ export class Activity {
     const lang = ctx.lang || 'fa';
     return [
       [
-        { text: i18n.t('core:nav.back', {}, lang), callback_data: 'nav:back' },
         { text: i18n.t('core:nav.home', {}, lang), callback_data: 'nav:home' },
+        { text: i18n.t('core:nav.back', {}, lang), callback_data: 'nav:back' },
       ],
     ];
   }
