@@ -7,9 +7,15 @@ import { adminManager } from '../core/auth/AdminManager.js';
 import { platformSettingsService } from '../core/settings/PlatformSettings.js';
 import { rateLimiter } from '../core/limits/RateLimiter.js';
 import { i18n } from '../core/i18n/I18n.js';
-import { richMessage, inlineKeyboard, removeKeyboard } from '../core/ui/RichMessage.js';
+import { richMessage, inlineKeyboard } from '../core/ui/RichMessage.js';
 import { registerAllActivities } from '../activities/registerActivities.js';
-import { provisionManagedBot, getManagerBotUsername } from '../services/ManagedBotService.js';
+import { buildHomeReplyKeyboard } from '../activities/HomeActivity.js';
+import {
+  provisionManagedBot,
+  getManagerBotUsername,
+  getUserBotQuota,
+  syncOwnerLanguageToManagedBots,
+} from '../services/ManagedBotService.js';
 
 registerAllActivities();
 
@@ -93,14 +99,20 @@ export default async function handleMessage(message, ctx) {
           .run();
       }
 
+      const quotaAfterPay = await getUserBotQuota(userId, settings);
       const msg = richMessage()
         .header('⭐️', i18n.t('manager:create.stars_paid_title', {}, lang))
         .quote(i18n.t('manager:create.stars_paid_desc', { amount: sp.total_amount }, lang))
         .build();
-      const kb = inlineKeyboard()
-        .button(i18n.t('manager:home.btn_create', {}, lang), 'home:create', { style: 'primary' })
-        .row();
-      await api.sendMessage({ chat_id: chatId, ...msg, reply_markup: kb.buildMarkup() });
+      await api.sendMessage({
+        chat_id: chatId,
+        ...msg,
+        reply_markup: buildHomeReplyKeyboard({
+          lang,
+          isAdmin,
+          canCreate: Boolean(settings.allowNewBots && quotaAfterPay.canCreate),
+        }),
+      });
       return;
     }
   }
@@ -109,11 +121,18 @@ export default async function handleMessage(message, ctx) {
   if (message.managed_bot_created?.bot) {
     const botUser = message.managed_bot_created.bot;
     const res = await provisionManagedBot({ ownerUserId: userId, botUser, lang });
+    const quotaAfterCreate = await getUserBotQuota(userId, settings);
+    const homeRk = buildHomeReplyKeyboard({
+      lang,
+      isAdmin,
+      canCreate: Boolean(settings.allowNewBots && quotaAfterCreate.canCreate),
+    });
+
     if (!res.ok && res.reason === 'LIMIT_REACHED') {
       await api.sendMessage({
         chat_id: chatId,
         ...richMessage().quote(i18n.t('manager:create.limit_reached', { max: res.max }, lang)).build(),
-        reply_markup: removeKeyboard(),
+        reply_markup: homeRk,
       });
       return;
     }
@@ -134,7 +153,7 @@ export default async function handleMessage(message, ctx) {
     await api.sendMessage({
       chat_id: chatId,
       ...richMessage().text('✅').build(),
-      reply_markup: removeKeyboard(),
+      reply_markup: homeRk,
     });
     await api.sendMessage({
       chat_id: chatId,
@@ -175,6 +194,37 @@ export default async function handleMessage(message, ctx) {
 
   if (text === '/admin' || text.startsWith('/admin ')) {
     await navigationManager.navigate(chatId, 'admin_launch', {}, navCtx, { forceNewMessage: true });
+    return;
+  }
+
+  // Global Persistent ReplyKeyboard Main Menu buttons (match both fa & en)
+  const matchesKey = (key) => text === i18n.t(key, {}, 'fa') || text === i18n.t(key, {}, 'en');
+  if (matchesKey('manager:home.kb_my_bots')) {
+    await navigationManager.navigate(chatId, 'bot_list', { page: 0 }, navCtx, { forceNewMessage: true });
+    return;
+  }
+  if (matchesKey('manager:home.kb_my_vaults')) {
+    await navigationManager.navigate(chatId, 'my_vaults', { page: 0 }, navCtx, { forceNewMessage: true });
+    return;
+  }
+  if (matchesKey('manager:home.btn_help')) {
+    await navigationManager.navigate(chatId, 'help', {}, navCtx, { forceNewMessage: true });
+    return;
+  }
+  if (matchesKey('manager:home.btn_create')) {
+    await navigationManager.navigate(chatId, 'create_bot', {}, navCtx, { forceNewMessage: true });
+    return;
+  }
+  if (isAdmin && matchesKey('manager:home.btn_admin')) {
+    await navigationManager.navigate(chatId, 'admin_launch', {}, navCtx, { forceNewMessage: true });
+    return;
+  }
+  if (matchesKey('core:lang.switch_btn')) {
+    const nextLang = lang === 'fa' ? 'en' : 'fa';
+    await chatTracker.setLanguage(chatId, nextLang);
+    await syncOwnerLanguageToManagedBots(userId, nextLang);
+    navCtx.lang = nextLang;
+    await navigationManager.goHome(chatId, navCtx, { forceNewMessage: true });
     return;
   }
 

@@ -3,8 +3,11 @@ import { eq, and } from 'sdk/db';
 import { managedBots, botAdmins, botFiles, botChats, chats } from '../../tgcloud/schema.js';
 import { Activity } from '../core/activity/Activity.js';
 import { i18n } from '../core/i18n/I18n.js';
-import { richMessage, inlineKeyboard, replyKeyboard, removeKeyboard } from '../core/ui/RichMessage.js';
+import { richMessage, inlineKeyboard, replyKeyboard } from '../core/ui/RichMessage.js';
 import { BotApiClient } from '../core/telegram/BotApiClient.js';
+import { platformSettingsService } from '../core/settings/PlatformSettings.js';
+import { getUserBotQuota } from '../services/ManagedBotService.js';
+import { buildHomeReplyKeyboard } from './HomeActivity.js';
 import {
   BOT_ADMIN_PERMISSIONS,
   BOT_ADMIN_PERM_ICONS,
@@ -276,12 +279,22 @@ export class BotAdminsActivity extends Activity {
     const bot = await this._loadBot(ctx);
     if (!bot) return false;
 
+    const restoreHomeKb = async () => {
+      const settings = await platformSettingsService.getAll();
+      const quota = await getUserBotQuota(ctx.userId, settings);
+      return buildHomeReplyKeyboard({
+        lang,
+        isAdmin: Boolean(ctx.isAdmin),
+        canCreate: Boolean(settings.allowNewBots && quota.canCreate),
+      });
+    };
+
     const text = (message.text || '').trim();
     if (text === i18n.t('core:nav.cancel', {}, lang)) {
       await api.sendMessage({
         chat_id: ctx.chatId,
         ...richMessage().text(i18n.t('core:nav.cancel', {}, lang)).build(),
-        reply_markup: removeKeyboard(),
+        reply_markup: await restoreHomeKb(),
       });
       await ctx.navigation.updateState(ctx.chatId, { step: null });
       await ctx.navigation.rerender(ctx.chatId, ctx, { forceNewMessage: true });
@@ -342,7 +355,7 @@ export class BotAdminsActivity extends Activity {
       ...richMessage()
         .text(i18n.t('manager:bot_admins.added_ok', { user_id: `${target.label} (${target.userId})` }, lang))
         .build(),
-      reply_markup: removeKeyboard(),
+      reply_markup: await restoreHomeKb(),
     });
     await ctx.navigation.updateState(ctx.chatId, { step: null });
     await ctx.navigation.rerender(ctx.chatId, ctx, { forceNewMessage: true });

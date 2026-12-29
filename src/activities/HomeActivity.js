@@ -3,10 +3,41 @@ import { eq } from 'sdk/db';
 import { userVaults } from '../../tgcloud/schema.js';
 import { Activity } from '../core/activity/Activity.js';
 import { i18n } from '../core/i18n/I18n.js';
-import { richMessage, inlineKeyboard } from '../core/ui/RichMessage.js';
+import { richMessage, replyKeyboard } from '../core/ui/RichMessage.js';
 import { adminManager } from '../core/auth/AdminManager.js';
 import { platformSettingsService } from '../core/settings/PlatformSettings.js';
-import { getUserPortfolioStats } from '../services/ManagedBotService.js';
+import { getUserBotQuota, getUserPortfolioStats } from '../services/ManagedBotService.js';
+
+export function buildHomeReplyKeyboard({ lang = 'fa', isAdmin = false, canCreate = true } = {}) {
+  const rk = replyKeyboard({ resize: true, oneTime: false, isPersistent: true });
+
+  if (canCreate) {
+    rk.requestManagedBot(i18n.t('manager:home.btn_create', {}, lang), {
+      requestId: 1,
+      style: 'primary',
+    }).row();
+  } else {
+    rk.text(i18n.t('manager:home.btn_create', {}, lang), { style: 'primary' }).row();
+  }
+
+  rk.text(i18n.t('manager:home.kb_my_vaults', {}, lang))
+    .text(i18n.t('manager:home.kb_my_bots', {}, lang))
+    .row()
+    .text(i18n.t('core:lang.switch_btn', {}, lang))
+    .text(i18n.t('manager:home.btn_help', {}, lang))
+    .row();
+
+  if (isAdmin) {
+    const miniAppUrl = process.env.MINIAPP_URL || '';
+    if (miniAppUrl) {
+      rk.webApp(i18n.t('manager:home.btn_admin', {}, lang), miniAppUrl, { style: 'success' }).row();
+    } else {
+      rk.text(i18n.t('manager:home.btn_admin', {}, lang), { style: 'success' }).row();
+    }
+  }
+
+  return rk.buildMarkup();
+}
 
 export class HomeActivity extends Activity {
   constructor() {
@@ -20,37 +51,23 @@ export class HomeActivity extends Activity {
     const stats = await getUserPortfolioStats(ctx.userId);
     const vaultsCount = await db.$count(userVaults, eq(userVaults.ownerUserId, Number(ctx.userId)));
     const isAdmin = await adminManager.isAdmin(ctx.userId);
+    const quota = await getUserBotQuota(ctx.userId, settings);
+    const canCreate = Boolean(settings.allowNewBots && quota.canCreate);
 
     const msg = richMessage()
       .header('⚡️', i18n.t('manager:home.title', { bot_name: botName }, lang))
       .text(i18n.t('manager:home.subtitle', {}, lang))
       .card([
         { icon: '🤖', label: i18n.t('manager:home.stats_bots', {}, lang), value: stats.botsCount },
+        { icon: '🗄', label: i18n.t('manager:home.kb_my_vaults', {}, lang), value: vaultsCount },
         { icon: '📁', label: i18n.t('manager:home.stats_files', {}, lang), value: stats.filesCount },
         { icon: '📥', label: i18n.t('manager:home.stats_downloads', {}, lang), value: stats.downloadsCount },
       ])
       .build();
 
-    const kb = inlineKeyboard()
-      .button(i18n.t('manager:home.btn_create', {}, lang), 'home:create', { style: 'primary' })
-      .row()
-      .button(i18n.t('manager:home.btn_my_vaults', { count: vaultsCount }, lang), 'home:vaults')
-      .button(i18n.t('manager:home.btn_my_bots', { count: stats.botsCount }, lang), 'home:bots')
-      .row()
-      .button(i18n.t('core:lang.switch_btn', {}, lang), 'lang:toggle')
-      .button(i18n.t('manager:home.btn_help', {}, lang), 'home:help')
-      .row();
+    const replyMarkup = buildHomeReplyKeyboard({ lang, isAdmin, canCreate });
 
-    if (isAdmin) {
-      const miniAppUrl = process.env.MINIAPP_URL || '';
-      if (miniAppUrl) {
-        kb.webApp(i18n.t('manager:home.btn_admin', {}, lang), miniAppUrl, { style: 'success' }).row();
-      } else {
-        kb.button(i18n.t('manager:home.btn_admin', {}, lang), 'home:admin', { style: 'success' }).row();
-      }
-    }
-
-    return { ...msg, keyboard: kb.buildRows() };
+    return { ...msg, replyMarkup };
   }
 
   async onCallback(callbackQuery, ctx) {

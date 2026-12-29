@@ -189,6 +189,7 @@ export class ReplyKeyboard {
     this._current = [];
     this._resize = opts.resize ?? true;
     this._oneTime = opts.oneTime ?? true;
+    this._isPersistent = opts.isPersistent ?? false;
     this._placeholder = opts.placeholder || undefined;
   }
 
@@ -233,6 +234,13 @@ export class ReplyKeyboard {
     return this;
   }
 
+  webApp(label, url, opts = {}) {
+    const btn = { text: String(label), web_app: { url: String(url) } };
+    if (opts.style) btn.style = opts.style;
+    this._current.push(btn);
+    return this;
+  }
+
   row() {
     if (this._current.length > 0) {
       this._rows.push(this._current);
@@ -248,6 +256,7 @@ export class ReplyKeyboard {
       resize_keyboard: this._resize,
       one_time_keyboard: this._oneTime,
     };
+    if (this._isPersistent) markup.is_persistent = true;
     if (this._placeholder) markup.input_field_placeholder = this._placeholder;
     return markup;
   }

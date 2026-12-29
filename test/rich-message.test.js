@@ -78,11 +78,15 @@ describe('RichMessage & Keyboards', () => {
     expect(removeKeyboard()).toEqual({ remove_keyboard: true });
   });
 
-  it('builds ReplyKeyboard with request_users picker', () => {
-    const rk = replyKeyboard()
+  it('builds ReplyKeyboard with request_users picker, is_persistent, and web_app', () => {
+    const rk = replyKeyboard({ resize: true, oneTime: false, isPersistent: true })
       .requestUsers('Pick Admin', { requestId: 99, style: 'primary' })
+      .row()
+      .webApp('Admin Panel', 'https://app1.tgcloud.ai/', { style: 'success' })
       .buildMarkup();
 
+    expect(rk.is_persistent).toBe(true);
+    expect(rk.one_time_keyboard).toBe(false);
     expect(rk.keyboard[0][0]).toEqual({
       text: 'Pick Admin',
       style: 'primary',
@@ -93,6 +97,11 @@ describe('RichMessage & Keyboards', () => {
         request_name: true,
         request_username: true,
       },
+    });
+    expect(rk.keyboard[1][0]).toEqual({
+      text: 'Admin Panel',
+      web_app: { url: 'https://app1.tgcloud.ai/' },
+      style: 'success',
     });
   });
 });
