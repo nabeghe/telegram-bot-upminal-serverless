@@ -127,6 +127,7 @@ export class NavigationManager {
     return this.renderActivity(chatId, activity, nextSession, ctx, {
       editMessageId: options.editMessageId ?? (ctx.editMessageId || null),
       forceNewMessage: options.forceNewMessage ?? false,
+      deletePreviousMenu: options.deletePreviousMenu ?? true,
     });
   }
 
@@ -166,6 +167,7 @@ export class NavigationManager {
       flags: Intent.FLAG_NEW_TASK,
       editMessageId: options.editMessageId ?? ctx.editMessageId,
       forceNewMessage: options.forceNewMessage ?? false,
+      deletePreviousMenu: options.deletePreviousMenu ?? true,
     });
   }
 
@@ -175,7 +177,20 @@ export class NavigationManager {
     return this.renderActivity(chatId, activity, session, ctx, {
       editMessageId: options.editMessageId ?? ctx.editMessageId ?? null,
       forceNewMessage: options.forceNewMessage ?? false,
+      deletePreviousMenu: options.deletePreviousMenu ?? true,
     });
+  }
+
+  async _deletePreviousMenu(chatId, previousMenuMessageId, currentMessageId) {
+    if (!previousMenuMessageId || previousMenuMessageId === currentMessageId) return;
+    try {
+      await api.deleteMessage({
+        chat_id: chatId,
+        message_id: previousMenuMessageId,
+      });
+    } catch {
+      // Ignore if already deleted by user or older than Telegram's 48h delete window
+    }
   }
 
   async renderActivity(chatId, activity, session, ctx = {}, options = {}) {
@@ -197,6 +212,8 @@ export class NavigationManager {
     const targetEditId = !options.forceNewMessage && isInlineMarkup
       ? (options.editMessageId || null)
       : null;
+    const previousMenuMessageId = session.lastMenuMessageId || null;
+    const shouldDeletePrevious = options.deletePreviousMenu !== false;
 
     const basePayload = {
       chat_id: chatId,
@@ -214,10 +231,21 @@ export class NavigationManager {
           ...basePayload,
           message_id: targetEditId,
         });
+        if (session.lastMenuMessageId !== targetEditId) {
+          session.lastMenuMessageId = targetEditId;
+          await this.saveSession(session);
+          if (shouldDeletePrevious) {
+            await this._deletePreviousMenu(chatId, previousMenuMessageId, targetEditId);
+          }
+        }
         return targetEditId;
       } catch (err) {
         const desc = String(err?.description || '');
         if (desc.includes('message is not modified')) {
+          if (session.lastMenuMessageId !== targetEditId) {
+            session.lastMenuMessageId = targetEditId;
+            await this.saveSession(session);
+          }
           return targetEditId;
         }
         // Fallback to sending a fresh message if editing fails
@@ -225,11 +253,18 @@ export class NavigationManager {
     }
 
     const sent = await api.sendMessage(basePayload);
-    if (sent?.message_id && isInlineMarkup) {
-      session.lastMenuMessageId = sent.message_id;
+    const newMessageId = sent?.message_id || null;
+
+    if (newMessageId) {
+      session.lastMenuMessageId = isInlineMarkup ? newMessageId : null;
       await this.saveSession(session);
     }
-    return sent?.message_id || null;
+
+    if (shouldDeletePrevious) {
+      await this._deletePreviousMenu(chatId, previousMenuMessageId, newMessageId);
+    }
+
+    return newMessageId;
   }
 }
 
