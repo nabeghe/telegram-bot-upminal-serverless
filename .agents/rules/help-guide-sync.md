@@ -11,5 +11,6 @@ Whenever a significant or user-facing change is made to Upminal Serverless — i
    - Use concise bullet points and clean HTML formatting (`<b>`, `<code>`) inside `RichMessage` (remember `{ raw: true }` on `.quote()` when using HTML).
    - Wrap UI button, menu, and section names in guillemets (`«...»`) so users can scan and recognize exact navigation labels effortlessly.
    - Never mention `@BotFather` in user-facing bot strings, and always clearly distinguish between "the current bot" (management panel) and the user's own independent uploader bot.
+   - Keep all user-facing terminology Telegram-policy-safe: frame Relay Bots and Independent Vaults around **permanent links, rebranding, seamless migration, and backup/redundancy** — never use terms like "Anti-Ban", "ضدحذف", "فیلتر", or "اگر ربات مسدود شد".
 3. **Verify parity & tests:**
    - Ensure 100% key parity between `src/locales/manager/fa.json` and `src/locales/manager/en.json` and run `npm test` (`test/i18n.test.js` enforces parity).
