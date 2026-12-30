@@ -5,6 +5,7 @@ import pollerWatchdog from '../src/tasks/pollerWatchdog.js';
 import runBroadcast from '../src/tasks/runBroadcast.js';
 import cleanupDeletions from '../src/tasks/cleanupDeletions.js';
 import deleteMessages from '../src/tasks/deleteMessages.js';
+import { provisionManagedBot } from '../src/services/ManagedBotService.js';
 
 describe('Serverless Background Tasks (Watchdog, 24h Cap, Batch Deletion & Self-Chaining)', () => {
   beforeEach(() => {
@@ -215,5 +216,96 @@ describe('Serverless Background Tasks (Watchdog, 24h Cap, Batch Deletion & Self-
     expect(tasks.enqueue).toHaveBeenCalledTimes(1);
     expect(tasks.enqueue.mock.calls[0][0]).toBe('deleteMessages');
     expect(tasks.enqueue.mock.calls[0][2]).toEqual({ delay: 86400 });
+  });
+
+  it('pollerWatchdog restarts pollManagedBots immediately when activeCount > 0 but heartbeat recorded activeBots === 0', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    db.$count.mockResolvedValueOnce(1);
+    db.select.mockImplementation(() => ({
+      from: () => ({
+        where: () => ({
+          orderBy: () => ({
+            limit: () => ({
+              all: async () => [],
+            }),
+          }),
+        }),
+      }),
+    }));
+    kv.get.mockImplementation(async (key) => {
+      if (key === 'poller:heartbeat') return { at: nowSec - 2, activeBots: 0 };
+      return null;
+    });
+
+    await pollerWatchdog();
+
+    const pollerCall = tasks.enqueue.mock.calls.find(([name]) => name === 'pollManagedBots');
+    expect(pollerCall).toBeTruthy();
+    expect(pollerCall[1]).toEqual({ trigger: 'watchdog' });
+  });
+
+  it('provisionManagedBot restarts master poller when heartbeat has activeBots=0 and dispatches immediate shard when poller is active', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    let savedBot = null;
+
+    db.select.mockImplementation(() => ({
+      from: (table) => ({
+        where: () => ({
+          get: async () => (table === managedBots ? savedBot : null),
+          all: async () => [],
+        }),
+        all: async () => [],
+      }),
+    }));
+    db.insert.mockImplementation(() => ({
+      values: (vals) => {
+        savedBot = { ...vals };
+        return {
+          onConflictDoUpdate: () => ({
+            run: async () => ({ rowsAffected: 1 }),
+          }),
+        };
+      },
+    }));
+    api.getManagedBotToken.mockResolvedValue('123456:TEST_TOKEN');
+    api.getMe.mockResolvedValue({ username: 'ManagerTestBot' });
+    fetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, result: true }),
+    });
+
+    // Case 1: heartbeat is fresh (<10s) but activeBots === 0 -> must restart master polling chain
+    kv.get.mockImplementation(async (key) => {
+      if (key === 'poller:heartbeat') return { at: nowSec - 2, activeBots: 0 };
+      return null;
+    });
+
+    const res1 = await provisionManagedBot({
+      ownerUserId: 7001,
+      botUser: { id: 9001, username: 'new_bot_1', first_name: 'New Bot 1' },
+      lang: 'fa',
+    });
+    expect(res1.ok).toBe(true);
+    expect(tasks.enqueue).toHaveBeenCalledWith('pollManagedBots', { trigger: 'provision' });
+
+    // Case 2: heartbeat is fresh (<10s) with activeBots > 0 -> must enqueue immediate targeted shard
+    tasks.enqueue.mockClear();
+    savedBot = null;
+    kv.get.mockImplementation(async (key) => {
+      if (key === 'poller:heartbeat') return { at: nowSec - 2, activeBots: 3 };
+      return null;
+    });
+
+    const res2 = await provisionManagedBot({
+      ownerUserId: 7001,
+      botUser: { id: 9002, username: 'new_bot_2', first_name: 'New Bot 2' },
+      lang: 'fa',
+    });
+    expect(res2.ok).toBe(true);
+    expect(tasks.enqueue).toHaveBeenCalledWith('pollManagedBots', {
+      shardBotIds: [9002],
+      trigger: 'provision_shard',
+    });
   });
 });

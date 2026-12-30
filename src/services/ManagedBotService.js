@@ -222,42 +222,60 @@ export async function provisionManagedBot({ ownerUserId, botUser, lang = 'fa' })
   // `managed_bot` and `message.managed_bot_created` fire simultaneously.
   const firstInit = await kv.add(`provision:${botUser.id}`, 1, { ttl: 15 });
   if (firstInit) {
-    try {
-      const client = new BotApiClient(token);
-      await client.deleteWebhook({ drop_pending_updates: false });
-      await client.setMyCommands({
+    const client = new BotApiClient(token);
+    const setupTasks = [
+      client.deleteWebhook({ drop_pending_updates: false }).catch((err) => {
+        console.warn('Initial deleteWebhook warning:', err?.message || err);
+      }),
+      client.setMyCommands({
         commands: [{ command: 'start', description: lang === 'fa' ? 'شروع / دریافت فایل' : 'Start / Get File' }],
-      });
+      }).catch((err) => {
+        console.warn('Initial setMyCommands warning:', err?.message || err);
+      }),
+    ];
 
-      // Set default Description & About only on brand-new bot creation so user edits later are preserved
-      if (!existing) {
-        const managerUsername = await getManagerBotUsername();
-        const { description, shortDescription } = buildDefaultManagedBotProfile({
-          role,
-          lang,
-          managerUsername,
-        });
-        try {
-          await client.setMyShortDescription({ short_description: shortDescription });
-        } catch (err) {
-          console.warn('setMyShortDescription warning:', err?.message || err);
-        }
-        try {
-          await client.setMyDescription({ description });
-        } catch (err) {
-          console.warn('setMyDescription warning:', err?.message || err);
-        }
-      }
-    } catch (err) {
-      console.warn('Initial managed bot setup warning:', err?.message || err);
+    // Set default Description & About only on brand-new bot creation so user edits later are preserved
+    if (!existing) {
+      setupTasks.push(
+        (async () => {
+          const managerUsername = await getManagerBotUsername();
+          const { description, shortDescription } = buildDefaultManagedBotProfile({
+            role,
+            lang,
+            managerUsername,
+          });
+          await Promise.allSettled([
+            client.setMyShortDescription({ short_description: shortDescription }).catch((err) => {
+              console.warn('setMyShortDescription warning:', err?.message || err);
+            }),
+            client.setMyDescription({ description }).catch((err) => {
+              console.warn('setMyDescription warning:', err?.message || err);
+            }),
+          ]);
+        })().catch((err) => {
+          console.warn('Initial managed bot profile warning:', err?.message || err);
+        }),
+      );
     }
 
-    // Wake up the serverless poller only if no active poller heartbeat is fresh
+    await Promise.allSettled(setupTasks);
+
+    // Wake up the serverless poller immediately:
+    // - If no active poller chain is running (or last heartbeat saw activeBots === 0 and exited),
+    //   restart the master polling chain.
+    // - Otherwise, dispatch an immediate targeted shard for this bot so its first /start does not
+    //   wait for the next master tick or queue behind other bots.
     try {
+      const wakeNowSec = Math.floor(Date.now() / 1000);
       const hb = await kv.get('poller:heartbeat');
-      const hbFresh = hb?.at && nowSec - Number(hb.at) < 10;
+      const hbFresh = Boolean(hb?.at && Number(hb.activeBots || 0) > 0 && wakeNowSec - Number(hb.at) < 10);
       if (!hbFresh) {
         await tasks.enqueue('pollManagedBots', { trigger: 'provision' });
+      } else if (nextStatus === 'active') {
+        await tasks.enqueue('pollManagedBots', {
+          shardBotIds: [Number(botUser.id)],
+          trigger: 'provision_shard',
+        });
       }
     } catch {
       // Task might not be deployed yet during local run

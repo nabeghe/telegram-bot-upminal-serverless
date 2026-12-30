@@ -43,7 +43,7 @@ export default async function pollerWatchdog() {
   if (activeCount > 0) {
     const hb = await kv.get(HEARTBEAT_KEY);
     pollerStaleAgeSec = hb?.at ? Math.max(0, nowSec - Number(hb.at)) : 99999;
-    const stale = !hb || !hb.at || pollerStaleAgeSec > 45;
+    const stale = !hb || !hb.at || Number(hb.activeBots || 0) === 0 || pollerStaleAgeSec > 45;
     if (stale) {
       await kv.delete(LOCK_KEY);
       await kv.delete('poller:next_tick').catch(() => {});
