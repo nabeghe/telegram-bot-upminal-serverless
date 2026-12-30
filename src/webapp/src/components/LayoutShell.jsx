@@ -44,6 +44,7 @@ export function LayoutShell({
     }
   });
   const drawerRef = useRef(null);
+  const mainScrollRef = useRef(null);
 
   const openDrawer = useCallback(() => {
     const dlg = drawerRef.current;
@@ -65,6 +66,7 @@ export function LayoutShell({
     (targetTab) => {
       onNavigate(targetTab);
       closeDrawer();
+      mainScrollRef.current?.scrollTo({ top: 0, behavior: 'auto' });
       window.scrollTo({ top: 0, behavior: 'auto' });
     },
     [onNavigate, closeDrawer],
@@ -171,7 +173,7 @@ export function LayoutShell({
   );
 
   return (
-    <div className="min-h-screen bg-[#181c24] text-slate-50 flex">
+    <div className="min-h-screen lg:h-dvh lg:overflow-hidden bg-[#181c24] text-slate-50 flex">
       {/* Mobile / Narrow Native Accessible <dialog> Drawer */}
       <dialog
         ref={drawerRef}
@@ -231,7 +233,7 @@ export function LayoutShell({
       {/* Persistent Desktop Sidebar (Right in RTL, Left in LTR) */}
       <aside
         aria-label={t.navTitle}
-        className={`hidden lg:flex flex-col shrink-0 sticky top-0 h-screen bg-[#1d222c] border-e border-slate-200/[0.12] pt-tg-safe transition-[width] duration-200 ${
+        className={`hidden lg:flex flex-col shrink-0 h-full bg-[#1d222c] border-e border-slate-200/[0.12] pt-tg-safe transition-[width] duration-200 ${
           collapsed ? 'w-[72px]' : 'w-68'
         }`}
       >
@@ -303,7 +305,10 @@ export function LayoutShell({
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex-1 min-w-0 flex flex-col min-h-screen">
+      <div
+        ref={mainScrollRef}
+        className="flex-1 min-w-0 flex flex-col min-h-screen lg:min-h-0 lg:h-full lg:overflow-y-auto"
+      >
         {/* Sticky Top Utility Bar (Telegram Fullscreen safe-area aware) */}
         <header className="sticky top-0 z-20 bg-[#181c24]/92 backdrop-blur-md border-b border-slate-200/[0.12] pt-tg-safe">
           <div className="min-h-[60px] py-2 px-4 lg:px-6 max-w-[1440px] mx-auto flex items-center justify-between gap-3">
