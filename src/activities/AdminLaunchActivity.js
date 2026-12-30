@@ -19,11 +19,7 @@ export class AdminLaunchActivity extends Activity {
     }
 
     const miniAppUrl = String(process.env.MINIAPP_URL || '').trim();
-    let validMiniAppUrl = false;
-    try {
-      const parsed = new URL(miniAppUrl);
-      validMiniAppUrl = parsed.protocol === 'https:' && Boolean(parsed.hostname);
-    } catch {}
+    const validMiniAppUrl = /^https:\/\/[^\s/$.?#][^\s]*$/i.test(miniAppUrl);
     if (!validMiniAppUrl) {
       return {
         ...richMessage()

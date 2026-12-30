@@ -30,13 +30,8 @@ export function buildSupportReplyPayload(settings, lang = 'fa') {
   if (tgUrlMatch) {
     contactUrl = rawHandle;
     displayHandle = `@${tgUrlMatch[1]}`;
-  } else if (/^https?:\/\//i.test(rawHandle)) {
-    try {
-      const u = new URL(rawHandle);
-      if ((u.protocol === 'https:' || u.protocol === 'http:') && u.hostname && !/\s/.test(rawHandle)) {
-        contactUrl = rawHandle;
-      }
-    } catch {}
+  } else if (/^https?:\/\/[^\s/$.?#][^\s]*$/i.test(rawHandle)) {
+    contactUrl = rawHandle;
   } else if (/^@?[A-Za-z][A-Za-z0-9_]{3,31}$/.test(rawHandle)) {
     const uname = rawHandle.replace(/^@/, '');
     displayHandle = `@${uname}`;

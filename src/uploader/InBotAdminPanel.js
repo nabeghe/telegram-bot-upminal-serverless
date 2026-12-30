@@ -2304,11 +2304,7 @@ export class InBotAdminPanel {
       }
 
       if (state.step === 'ask_link') {
-        let validUrl = false;
-        try {
-          const u = new URL(text);
-          validUrl = (u.protocol === 'https:' || u.protocol === 'http:') && Boolean(u.hostname) && !/\s/.test(text);
-        } catch {}
+        const validUrl = /^https?:\/\/[^\s/$.?#][^\s]*$/i.test(text);
         if (!validUrl) {
           await client.sendMessage({
             chat_id: chatId,

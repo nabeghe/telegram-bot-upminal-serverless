@@ -352,11 +352,7 @@ export class BotForceJoinActivity extends Activity {
     }
 
     if (this.state.step === 'ask_link') {
-      let validUrl = false;
-      try {
-        const u = new URL(text);
-        validUrl = (u.protocol === 'https:' || u.protocol === 'http:') && Boolean(u.hostname) && !/\s/.test(text);
-      } catch {}
+      const validUrl = /^https?:\/\/[^\s/$.?#][^\s]*$/i.test(text);
       if (!validUrl) {
         await api.sendMessage({ chat_id: ctx.chatId, ...richMessage().text(i18n.t('core:errors.invalid_input', {}, lang)).build() });
         return true;
