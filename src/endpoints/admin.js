@@ -161,7 +161,7 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
     }
 
     case 'listSponsorChannels': {
-      await requirePerm(callerId, 'sponsor.manage');
+      await requirePerm(callerId, 'sponsor.view');
       const rows = await db
         .select()
         .from(globalForceJoinChannels)
@@ -303,7 +303,7 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
     }
 
     case 'getBackgroundMonitor': {
-      await requirePerm(callerId, 'dashboard.view');
+      await requirePerm(callerId, 'monitor.view');
       const [
         pollerHb,
         watchdogHb,
@@ -352,7 +352,7 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
     }
 
     case 'clearForceJoinCache': {
-      await requirePerm(callerId, 'sponsor.manage');
+      await requirePerm(callerId, 'cache.clear');
       const scope = String(payload.scope || 'all');
       if (scope === 'global' || scope === 'all') {
         await db.delete(globalForceJoinMembers).run();
@@ -364,13 +364,13 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
     }
 
     case 'runCleanupNow': {
-      await requirePerm(callerId, 'settings.manage');
+      await requirePerm(callerId, 'monitor.actions');
       await tasks.enqueue('cleanupDeletions', { trigger: 'admin' });
       return { ok: true };
     }
 
     case 'wakePollerNow': {
-      await requirePerm(callerId, 'settings.manage');
+      await requirePerm(callerId, 'monitor.actions');
       await kv.delete('poller:lease');
       await kv.delete('poller:next_tick');
       await tasks.enqueue('pollManagedBots', { trigger: 'admin' });
@@ -378,20 +378,20 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
     }
 
     case 'runBotHealthCheckNow': {
-      await requirePerm(callerId, 'settings.manage');
+      await requirePerm(callerId, 'monitor.actions');
       await kv.delete('healthcheck:lock');
       await tasks.enqueue('checkBotsHealth', { force: true, trigger: 'admin' });
       return { ok: true };
     }
 
     case 'purgeCompletedDeletions': {
-      await requirePerm(callerId, 'settings.manage');
+      await requirePerm(callerId, 'monitor.actions');
       await db.delete(scheduledDeletions).where(eq(scheduledDeletions.status, 'done')).run();
       return { ok: true };
     }
 
     case 'grantExtraBotSlots': {
-      await requirePerm(callerId, 'users.manage');
+      await requirePerm(callerId, 'users.slots');
       const chatId = Number(payload.chatId);
       const rawDelta = payload.delta === undefined || payload.delta === null ? 1 : Number(payload.delta);
       if (!Number.isSafeInteger(chatId) || chatId <= 0 || !Number.isFinite(rawDelta)) {
@@ -415,7 +415,7 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
     }
 
     case 'listManagedBots': {
-      await requirePerm(callerId, 'bots.manage');
+      await requirePerm(callerId, 'bots.view');
       const q = String(payload.q || '').trim().toLowerCase();
       const page = Math.max(0, parseFiniteInt(payload.page, 0));
       const pageSize = Math.max(5, Math.min(50, parseFiniteInt(payload.pageSize, 20)));
@@ -490,7 +490,7 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
     }
 
     case 'toggleBotSuspend': {
-      await requirePerm(callerId, 'bots.manage');
+      await requirePerm(callerId, 'bots.suspend');
       const botId = Number(payload.botId);
       if (!Number.isSafeInteger(botId) || botId <= 0) {
         throw new EndpointError('Valid botId required', { code: 'INVALID_INPUT' });
@@ -518,7 +518,7 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
     }
 
     case 'deleteManagedBot': {
-      await requirePerm(callerId, 'bots.manage');
+      await requirePerm(callerId, 'bots.delete');
       const botId = Number(payload.botId);
       if (!Number.isSafeInteger(botId) || botId <= 0) {
         throw new EndpointError('Valid botId required', { code: 'INVALID_INPUT' });
@@ -528,7 +528,7 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
     }
 
     case 'listUsers': {
-      await requirePerm(callerId, 'users.manage');
+      await requirePerm(callerId, 'users.view');
       const q = String(payload.q || '').trim().toLowerCase();
       const page = Math.max(0, parseFiniteInt(payload.page, 0));
       const pageSize = Math.max(5, Math.min(50, parseFiniteInt(payload.pageSize, 20)));
@@ -557,7 +557,7 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
     }
 
     case 'listBroadcastTargets': {
-      await requirePerm(callerId, 'settings.manage');
+      await requirePerm(callerId, 'broadcast.view');
       const [managerReachable, managerGroups, managerSupergroups, managerChannels, allBots, jobs] =
         await Promise.all([
           db.$count(chats, and(eq(chats.type, 'private'), eq(chats.status, 'active'), eq(chats.isBanned, false))),
@@ -606,7 +606,7 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
     }
 
     case 'estimateBroadcast': {
-      await requirePerm(callerId, 'settings.manage');
+      await requirePerm(callerId, 'broadcast.view');
       const targetType = ['manager', 'single_bot', 'all_bots'].includes(payload.targetType)
         ? payload.targetType
         : 'manager';
@@ -654,7 +654,7 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
     }
 
     case 'previewBroadcast': {
-      await requirePerm(callerId, 'settings.manage');
+      await requirePerm(callerId, 'broadcast.send');
       const targetType = ['manager', 'single_bot', 'all_bots'].includes(payload.targetType)
         ? payload.targetType
         : 'manager';
@@ -715,7 +715,7 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
     }
 
     case 'startBroadcast': {
-      await requirePerm(callerId, 'settings.manage');
+      await requirePerm(callerId, 'broadcast.send');
       const targetType = ['manager', 'single_bot', 'all_bots'].includes(payload.targetType)
         ? payload.targetType
         : 'manager';
@@ -797,7 +797,7 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
     }
 
     case 'pauseBroadcast': {
-      await requirePerm(callerId, 'settings.manage');
+      await requirePerm(callerId, 'broadcast.send');
       const jobId = Number(payload.jobId);
       if (!jobId) throw new EndpointError('jobId required', { code: 'INVALID_INPUT' });
       const job = await db.select().from(broadcastJobs).where(eq(broadcastJobs.id, jobId)).get();
@@ -814,7 +814,7 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
     }
 
     case 'resumeBroadcast': {
-      await requirePerm(callerId, 'settings.manage');
+      await requirePerm(callerId, 'broadcast.send');
       const jobId = Number(payload.jobId);
       if (!jobId) throw new EndpointError('jobId required', { code: 'INVALID_INPUT' });
       const job = await db.select().from(broadcastJobs).where(eq(broadcastJobs.id, jobId)).get();
@@ -833,7 +833,7 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
     }
 
     case 'cancelBroadcast': {
-      await requirePerm(callerId, 'settings.manage');
+      await requirePerm(callerId, 'broadcast.send');
       const jobId = Number(payload.jobId);
       if (!jobId) throw new EndpointError('jobId required', { code: 'INVALID_INPUT' });
       await db
@@ -854,7 +854,7 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
     }
 
     case 'deleteBroadcast': {
-      await requirePerm(callerId, 'settings.manage');
+      await requirePerm(callerId, 'broadcast.send');
       const jobId = Number(payload.jobId);
       if (!jobId) throw new EndpointError('jobId required', { code: 'INVALID_INPUT' });
       await db.delete(broadcastJobs).where(eq(broadcastJobs.id, jobId)).run();

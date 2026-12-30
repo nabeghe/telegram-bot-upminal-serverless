@@ -92,11 +92,14 @@ export default function App() {
 
   const [sponsorForm, setSponsorForm] = useState(EMPTY_SPONSOR_FORM);
 
-  const [adminForm, setAdminForm] = useState({
+  const EMPTY_ADMIN_FORM = {
+    editingUserId: null,
     userId: '',
     label: '',
-    permissions: ['dashboard.view', 'sponsor.manage'],
-  });
+    permissions: ['dashboard.view', 'sponsor.view', 'sponsor.manage', 'cache.clear'],
+  };
+
+  const [adminForm, setAdminForm] = useState(EMPTY_ADMIN_FORM);
 
   const t = LABELS[lang];
   const isRtl = lang === 'fa';
@@ -149,14 +152,19 @@ export default function App() {
       skipInitialDashboardRef.current = Boolean(data.stats);
       // If this sub-admin lacks dashboard.view, route to their first permitted tab automatically
       const isSuper = Boolean(data.admin?.isSuperAdmin || data.admin?.isRootSuperAdmin);
-      const perms = Array.isArray(data.admin?.permissions) ? data.admin.permissions : [];
+      const perms = Array.isArray(data.admin?.effectivePermissions)
+        ? data.admin.effectivePermissions
+        : Array.isArray(data.admin?.permissions)
+          ? data.admin.permissions
+          : [];
       const can = (p) => !p || isSuper || perms.includes('*') || perms.includes(p);
       if (!can('dashboard.view')) {
         const order = [
-          ['broadcast', 'settings.manage'],
-          ['sponsor', 'sponsor.manage'],
-          ['bots', 'bots.manage'],
-          ['users', 'users.manage'],
+          ['monitor', 'monitor.view'],
+          ['broadcast', 'broadcast.view'],
+          ['sponsor', 'sponsor.view'],
+          ['bots', 'bots.view'],
+          ['users', 'users.view'],
           ['admins', 'admins.manage'],
           ['settings', 'settings.manage'],
         ];
@@ -436,19 +444,49 @@ export default function App() {
   const handleAddAdmin = async (e) => {
     e.preventDefault();
     try {
-      const res = await callAdminApi('upsertAdmin', adminForm);
+      const res = await callAdminApi('upsertAdmin', {
+        userId: adminForm.userId,
+        label: adminForm.label,
+        permissions: adminForm.permissions,
+      });
       setAdminsData((prev) => ({ ...prev, items: res.items || [] }));
-      setAdminForm({ userId: '', label: '', permissions: ['dashboard.view', 'sponsor.manage'] });
+      setAdminForm(EMPTY_ADMIN_FORM);
       notify('✅');
     } catch (err) {
       notify(err.message);
     }
   };
 
+  const handleEditAdmin = (a) => {
+    const legacyMap = {
+      'bots.manage': ['bots.view', 'bots.suspend', 'bots.delete'],
+      'users.manage': ['users.view', 'users.slots'],
+    };
+    const expanded = new Set();
+    for (const p of Array.isArray(a.permissions) ? a.permissions : []) {
+      if (legacyMap[p]) {
+        legacyMap[p].forEach((x) => expanded.add(x));
+      } else {
+        expanded.add(p);
+      }
+    }
+    setAdminForm({
+      editingUserId: a.userId,
+      userId: String(a.userId),
+      label: a.label || '',
+      permissions: Array.from(expanded),
+    });
+  };
+
+  const handleCancelEditAdmin = () => {
+    setAdminForm(EMPTY_ADMIN_FORM);
+  };
+
   const handleRemoveAdmin = async (userId) => {
     try {
       await callAdminApi('removeAdmin', { userId });
       setAdminsData((prev) => ({ ...prev, items: prev.items.filter((a) => a.userId !== userId) }));
+      if (Number(adminForm.editingUserId) === Number(userId)) setAdminForm(EMPTY_ADMIN_FORM);
     } catch (err) {
       notify(err.message);
     }
@@ -596,7 +634,11 @@ export default function App() {
       if (!perm) return true;
       if (!admin) return false;
       if (admin.isSuperAdmin || admin.isRootSuperAdmin) return true;
-      const perms = Array.isArray(admin.permissions) ? admin.permissions : [];
+      const perms = Array.isArray(admin.effectivePermissions)
+        ? admin.effectivePermissions
+        : Array.isArray(admin.permissions)
+          ? admin.permissions
+          : [];
       return perms.includes('*') || perms.includes(perm);
     },
     [admin],
@@ -616,7 +658,7 @@ export default function App() {
         {
           id: 'monitor',
           group: 'overview',
-          perm: 'dashboard.view',
+          perm: 'monitor.view',
           label: t.tabs.monitor,
           desc: t.cards.monitorDesc,
           icon: ActivityIcon,
@@ -626,7 +668,7 @@ export default function App() {
         {
           id: 'bots',
           group: 'operations',
-          perm: 'bots.manage',
+          perm: 'bots.view',
           label: t.tabs.bots,
           desc: t.cards.botsDesc,
           icon: Bot,
@@ -636,7 +678,7 @@ export default function App() {
         {
           id: 'users',
           group: 'operations',
-          perm: 'users.manage',
+          perm: 'users.view',
           label: t.tabs.users,
           desc: t.cards.usersDesc,
           icon: Users,
@@ -646,7 +688,7 @@ export default function App() {
         {
           id: 'broadcast',
           group: 'operations',
-          perm: 'settings.manage',
+          perm: 'broadcast.view',
           label: t.tabs.broadcast,
           desc: t.cards.broadcastDesc,
           icon: Send,
@@ -655,7 +697,7 @@ export default function App() {
         {
           id: 'sponsor',
           group: 'operations',
-          perm: 'sponsor.manage',
+          perm: 'sponsor.view',
           label: t.tabs.sponsor,
           desc: t.cards.sponsorDesc,
           icon: Megaphone,
@@ -753,6 +795,7 @@ export default function App() {
       {tab === 'broadcast' && (
         <BroadcastView
           t={t}
+          canSend={hasAdminPerm('broadcast.send')}
           broadcastData={broadcastData}
           broadcastForm={broadcastForm}
           setBroadcastForm={setBroadcastForm}
@@ -775,6 +818,8 @@ export default function App() {
           sponsors={sponsors}
           sponsorForm={sponsorForm}
           setSponsorForm={setSponsorForm}
+          canManage={hasAdminPerm('sponsor.manage')}
+          canClearCache={hasAdminPerm('cache.clear')}
           onAddSponsor={handleAddSponsor}
           onEditSponsor={handleEditSponsor}
           onCancelEditSponsor={handleCancelEditSponsor}
@@ -791,6 +836,8 @@ export default function App() {
           isRtl={isRtl}
           bots={bots}
           botsMeta={botsMeta}
+          canSuspend={hasAdminPerm('bots.suspend')}
+          canDelete={hasAdminPerm('bots.delete')}
           onSearchChange={(q) => setBotsMeta((prev) => ({ ...prev, q, page: 0 }))}
           onPageChange={(page) => setBotsMeta((prev) => ({ ...prev, page }))}
           onToggleSuspend={handleToggleBotSuspend}
@@ -804,6 +851,7 @@ export default function App() {
           isRtl={isRtl}
           users={users}
           usersMeta={usersMeta}
+          canGrantSlots={hasAdminPerm('users.slots')}
           canBan={hasAdminPerm('users.ban')}
           onSearchChange={(q) => setUsersMeta((prev) => ({ ...prev, q, page: 0 }))}
           onPageChange={(page) => setUsersMeta((prev) => ({ ...prev, page }))}
@@ -820,6 +868,8 @@ export default function App() {
           adminForm={adminForm}
           setAdminForm={setAdminForm}
           onAddAdmin={handleAddAdmin}
+          onEditAdmin={handleEditAdmin}
+          onCancelEditAdmin={handleCancelEditAdmin}
           onRemoveAdmin={handleRemoveAdmin}
         />
       )}

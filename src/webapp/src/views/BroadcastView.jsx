@@ -56,6 +56,7 @@ function countExcludedIds(raw) {
 
 export function BroadcastView({
   t,
+  canSend = true,
   broadcastData,
   broadcastForm,
   setBroadcastForm,
@@ -160,6 +161,7 @@ export function BroadcastView({
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
       {/* Broadcast Composer */}
+      {canSend && (
       <div className="lg:col-span-6">
         <Panel title={t.broadcast.title} subtitle={t.broadcast.subtitle}>
           <form onSubmit={onStartBroadcast} className="space-y-4">
@@ -526,9 +528,10 @@ export function BroadcastView({
           </form>
         </Panel>
       </div>
+      )}
 
       {/* Live Queue & Job Controls */}
-      <div className="lg:col-span-6">
+      <div className={canSend ? 'lg:col-span-6' : 'lg:col-span-12'}>
         <Panel
           title={t.broadcast.history}
           action={
@@ -703,6 +706,7 @@ export function BroadcastView({
                     )}
 
                     {/* Lifecycle Action Buttons */}
+                    {canSend && (
                     <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1 border-t border-white/[0.06]">
                       {isRunning && (
                         <button
@@ -743,6 +747,7 @@ export function BroadcastView({
                         <span>{t.broadcast.delete}</span>
                       </button>
                     </div>
+                    )}
                   </div>
                 );
               })}

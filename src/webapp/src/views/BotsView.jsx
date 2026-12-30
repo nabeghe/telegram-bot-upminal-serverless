@@ -8,6 +8,8 @@ export function BotsView({
   isRtl,
   bots,
   botsMeta,
+  canSuspend = true,
+  canDelete = true,
   onSearchChange,
   onPageChange,
   onToggleSuspend,
@@ -98,26 +100,30 @@ export function BotsView({
                         </td>
                         <td className="py-3 px-4">
                           <div className="flex items-center justify-end gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => onToggleSuspend(b.botId)}
-                              title={isSuspended ? t.bots.unsuspend : t.bots.suspend}
-                              className="w-8 h-8 rounded-lg bg-amber-500/12 hover:bg-amber-500/20 border border-amber-500/25 text-amber-300 flex items-center justify-center cursor-pointer"
-                            >
-                              {isSuspended ? (
-                                <PlayCircle className="w-4 h-4" />
-                              ) : (
-                                <PauseCircle className="w-4 h-4" />
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmBot(b)}
-                              title={t.bots.delete}
-                              className="w-8 h-8 rounded-lg bg-red-500/12 hover:bg-red-500/20 border border-red-500/25 text-red-400 flex items-center justify-center cursor-pointer"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+                            {canSuspend && (
+                              <button
+                                type="button"
+                                onClick={() => onToggleSuspend(b.botId)}
+                                title={isSuspended ? t.bots.unsuspend : t.bots.suspend}
+                                className="w-8 h-8 rounded-lg bg-amber-500/12 hover:bg-amber-500/20 border border-amber-500/25 text-amber-300 flex items-center justify-center cursor-pointer"
+                              >
+                                {isSuspended ? (
+                                  <PlayCircle className="w-4 h-4" />
+                                ) : (
+                                  <PauseCircle className="w-4 h-4" />
+                                )}
+                              </button>
+                            )}
+                            {canDelete && (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmBot(b)}
+                                title={t.bots.delete}
+                                className="w-8 h-8 rounded-lg bg-red-500/12 hover:bg-red-500/20 border border-red-500/25 text-red-400 flex items-center justify-center cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -164,26 +170,30 @@ export function BotsView({
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => onToggleSuspend(b.botId)}
-                      className="w-9 h-9 rounded-lg bg-amber-500/12 border border-amber-500/25 text-amber-300 flex items-center justify-center"
-                      title={isSuspended ? t.bots.unsuspend : t.bots.suspend}
-                    >
-                      {isSuspended ? (
-                        <PlayCircle className="w-4 h-4" />
-                      ) : (
-                        <PauseCircle className="w-4 h-4" />
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmBot(b)}
-                      className="w-9 h-9 rounded-lg bg-red-500/12 border border-red-500/25 text-red-400 flex items-center justify-center"
-                      title={t.bots.delete}
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    {canSuspend && (
+                      <button
+                        type="button"
+                        onClick={() => onToggleSuspend(b.botId)}
+                        className="w-9 h-9 rounded-lg bg-amber-500/12 border border-amber-500/25 text-amber-300 flex items-center justify-center"
+                        title={isSuspended ? t.bots.unsuspend : t.bots.suspend}
+                      >
+                        {isSuspended ? (
+                          <PlayCircle className="w-4 h-4" />
+                        ) : (
+                          <PauseCircle className="w-4 h-4" />
+                        )}
+                      </button>
+                    )}
+                    {canDelete && (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmBot(b)}
+                        className="w-9 h-9 rounded-lg bg-red-500/12 border border-red-500/25 text-red-400 flex items-center justify-center"
+                        title={t.bots.delete}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 </div>
               );

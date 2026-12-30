@@ -19,6 +19,8 @@ export function SponsorView({
   sponsors,
   sponsorForm,
   setSponsorForm,
+  canManage = true,
+  canClearCache = true,
   onAddSponsor,
   onEditSponsor,
   onCancelEditSponsor,
@@ -50,19 +52,22 @@ export function SponsorView({
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
       {/* Add / Edit Sponsor Form */}
+      {canManage && (
       <div className="lg:col-span-5" ref={formPanelRef}>
         <Panel
           title={isEditing ? t.sponsor.editTitle : t.sponsor.title}
           subtitle={t.sponsor.subtitle}
           action={
-            <button
-              type="button"
-              onClick={onClearGlobalCache}
-              className="h-8 px-2.5 rounded-lg bg-amber-500/12 hover:bg-amber-500/20 border border-amber-500/25 text-amber-300 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Eraser className="w-3.5 h-3.5" />
-              <span>{t.monitor.clearGlobalCache}</span>
-            </button>
+            canClearCache ? (
+              <button
+                type="button"
+                onClick={onClearGlobalCache}
+                className="h-8 px-2.5 rounded-lg bg-amber-500/12 hover:bg-amber-500/20 border border-amber-500/25 text-amber-300 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Eraser className="w-3.5 h-3.5" />
+                <span>{t.monitor.clearGlobalCache}</span>
+              </button>
+            ) : null
           }
         >
           <form onSubmit={onAddSponsor} className="space-y-3">
@@ -157,9 +162,10 @@ export function SponsorView({
           </form>
         </Panel>
       </div>
+      )}
 
       {/* Configured Channels List */}
-      <div className="lg:col-span-7">
+      <div className={canManage ? 'lg:col-span-7' : 'lg:col-span-12'}>
         <Panel title={`${t.sponsor.listTitle} (${sponsors.length})`}>
           {sponsors.length === 0 ? (
             <EmptyState text={t.sponsor.empty} />
@@ -211,6 +217,7 @@ export function SponsorView({
                       </div>
                     </div>
 
+                    {canManage && (
                     <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
                       {sponsors.length > 1 && (
                         <>
@@ -274,6 +281,7 @@ export function SponsorView({
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
+                    )}
                   </div>
                 );
               })}

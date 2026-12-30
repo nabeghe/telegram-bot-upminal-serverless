@@ -14,8 +14,8 @@ export function MonitorView({
 }) {
   const [busyKey, setBusyKey] = useState('');
   const deletions = monitor?.recentDeletions || [];
-  const canSettings = hasAdminPerm('settings.manage');
-  const canSponsor = hasAdminPerm('sponsor.manage');
+  const canActions = hasAdminPerm('monitor.actions');
+  const canClearCache = hasAdminPerm('cache.clear');
 
   const runAction = async (key, fn) => {
     if (busyKey) return;
@@ -97,10 +97,10 @@ export function MonitorView({
           </div>
 
           {/* Worker Controls & Cache Flush */}
-          {(canSettings || canSponsor) && (
+          {(canActions || canClearCache) && (
             <Panel title={t.monitor.actionsTitle}>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                {canSettings && (
+                {canActions && (
                   <>
                     <button
                       type="button"
@@ -140,7 +140,7 @@ export function MonitorView({
                     </button>
                   </>
                 )}
-                {canSponsor && (
+                {canClearCache && (
                   <>
                     <button
                       type="button"
