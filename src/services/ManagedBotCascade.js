@@ -19,6 +19,7 @@ import {
   botCleanups,
 } from '../../tgcloud/schema.js';
 import { platformSettingsService } from '../core/settings/PlatformSettings.js';
+import { adminManager } from '../core/auth/AdminManager.js';
 
 export const PURGE_CHUNK_SIZE = 400;
 export const PURGE_INLINE_MAX_ROWS = 2000;
@@ -42,7 +43,7 @@ export async function getUserBotQuota(userId, settings = null) {
 
   const nowSec = Math.floor(Date.now() / 1000);
   const vipUntil = Math.max(0, Number(chatRow?.vipUntil || 0));
-  const isVip = Boolean(cfg.vipEnabled) && vipUntil > nowSec;
+  const isVip = vipUntil > nowSec;
   const vipBonusSlots = isVip ? Math.max(0, Number(cfg.vipExtraBotSlots || 0)) : 0;
 
   const freeLimit = Math.max(0, Number(cfg.freeBotsPerUser ?? cfg.maxBotsPerUser ?? 2));
@@ -71,6 +72,38 @@ export async function getUserBotQuota(userId, settings = null) {
     canCreate: ownedCount < effectiveLimit,
     canBuyMore,
   };
+}
+
+/**
+ * Checks whether a Managed Bot owner is allowed to use Paid Stars Files (XTR pay-to-unlock).
+ * When `vipRequireForPaidFiles` is false (Free Mode), all owners are allowed with zero DB reads.
+ * When true, requires an active VIP subscription (`vipUntil > now`) or platform admin privileges.
+ */
+export async function isPaidStarsFilesAllowed(ownerUserId, settings = null) {
+  const cfg = settings || (await platformSettingsService.getAll());
+  if (!cfg.vipRequireForPaidFiles) {
+    return { allowed: true, reason: 'free', isVip: false, vipUntil: 0 };
+  }
+  const uid = Number(ownerUserId);
+  if (!uid) {
+    return { allowed: false, reason: 'vip_required', isVip: false, vipUntil: 0 };
+  }
+  const nowSec = Math.floor(Date.now() / 1000);
+  const chatRow = await db
+    .select({ vipUntil: chats.vipUntil })
+    .from(chats)
+    .where(eq(chats.chatId, uid))
+    .get();
+  const vipUntil = Math.max(0, Number(chatRow?.vipUntil || 0));
+  if (vipUntil > nowSec) {
+    return { allowed: true, reason: 'vip', isVip: true, vipUntil };
+  }
+  try {
+    if (await adminManager.isAdmin(uid)) {
+      return { allowed: true, reason: 'admin', isVip: false, vipUntil };
+    }
+  } catch {}
+  return { allowed: false, reason: 'vip_required', isVip: false, vipUntil };
 }
 
 /**

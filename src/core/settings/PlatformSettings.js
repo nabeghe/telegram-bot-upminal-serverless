@@ -16,6 +16,7 @@ export const DEFAULT_PLATFORM_SETTINGS = {
   vipDurationDays: 30, // days per VIP purchase
   vipExtraBotSlots: 3, // bonus bot slots while VIP is active
   vipSkipSponsor: true, // active VIP users bypass Global Sponsor Force-Join
+  vipRequireForPaidFiles: true, // require active VIP (or platform admin) to sell files/packs for Stars; false = free for all
   alertsEnabled: true,
   alertPollerStallMinutes: 3,
   alertDeletionFailThreshold: 10,
@@ -70,6 +71,7 @@ const SETTINGS_VALIDATORS = {
   vipDurationDays: clampInt(1, 365),
   vipExtraBotSlots: clampInt(0, 100),
   vipSkipSponsor: asBool,
+  vipRequireForPaidFiles: asBool,
   alertsEnabled: asBool,
   alertPollerStallMinutes: clampInt(1, 1440),
   alertDeletionFailThreshold: clampInt(1, 10000),

@@ -139,11 +139,15 @@ export default async function handleMessage(message, ctx) {
       if (!isBanned) {
         const quotaAfterPay = await getUserBotQuota(userId, settings);
         const untilDate = formatShortDate(nextVipUntil, lang);
+        const paidDescKey =
+          settings.vipRequireForPaidFiles !== false
+            ? 'manager:vip.paid_desc_paid_files'
+            : 'manager:vip.paid_desc';
         const msg = richMessage()
           .header('👑', i18n.t('manager:vip.paid_title', {}, lang))
           .quote(
             i18n.t(
-              'manager:vip.paid_desc',
+              paidDescKey,
               { days: durationDays, until: untilDate, slots: Number(settings.vipExtraBotSlots || 0) },
               lang,
             ),
@@ -157,6 +161,7 @@ export default async function handleMessage(message, ctx) {
             isAdmin,
             canCreate: Boolean(settings.allowNewBots && quotaAfterPay.canCreate),
             settings,
+            isVip: quotaAfterPay.isVip,
           }),
         });
       }
@@ -335,6 +340,18 @@ export default async function handleMessage(message, ctx) {
           return;
         }
       }
+    }
+
+    if (startArg === 'buy_vip') {
+      await navigationManager.goHome(chatId, navCtx, { forceNewMessage: true });
+      const sent = await sendVipInvoice({ chatId, userId, settings, lang });
+      if (!sent) {
+        await api.sendMessage({
+          chat_id: chatId,
+          ...richMessage().quote(i18n.t('manager:vip.disabled', {}, lang)).build(),
+        });
+      }
+      return;
     }
 
     await navigationManager.goHome(chatId, navCtx, { forceNewMessage: true });

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X, Send, Crown, Bot, Star } from 'lucide-react';
-import { StatusBadge, INPUT_CLS, BTN_PRIMARY } from './ui.jsx';
+import { StatusBadge, INPUT_CLS, BTN_PRIMARY, BTN_SECONDARY, BTN_DANGER } from './ui.jsx';
 
 export function UserDetailModal({
   open,
@@ -8,12 +8,16 @@ export function UserDetailModal({
   detail,
   loading,
   canMessage = true,
+  canManageVip = true,
   onClose,
   onSendMessage,
+  onSetUserVip,
 }) {
   const dialogRef = useRef(null);
   const [dmText, setDmText] = useState('');
   const [sending, setSending] = useState(false);
+  const [vipDays, setVipDays] = useState(30);
+  const [vipBusy, setVipBusy] = useState(false);
 
   useEffect(() => {
     const el = dialogRef.current;
@@ -41,6 +45,16 @@ export function UserDetailModal({
       setDmText('');
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleVipAction = async (days) => {
+    if (!user || vipBusy) return;
+    setVipBusy(true);
+    try {
+      await onSetUserVip?.(user.chatId, days);
+    } finally {
+      setVipBusy(false);
     }
   };
 
@@ -143,6 +157,54 @@ export function UserDetailModal({
                   </div>
                 )}
               </div>
+
+              {/* VIP Management */}
+              {canManageVip && onSetUserVip && (
+                <div className="space-y-2.5 pt-2 border-t border-slate-200/[0.12]">
+                  <div className="text-sm font-semibold text-slate-200 flex items-center gap-2">
+                    <Crown className="w-4 h-4 text-amber-300" />
+                    <span>{t.users.vipManageTitle}</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={vipBusy}
+                      onClick={() => handleVipAction(30)}
+                      className={BTN_SECONDARY}
+                    >
+                      {t.users.grantVip30}
+                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        min={1}
+                        max={3650}
+                        value={vipDays}
+                        onChange={(e) => setVipDays(Math.max(1, Number(e.target.value) || 1))}
+                        className={`${INPUT_CLS} !w-20 font-mono tabular-nums`}
+                      />
+                      <button
+                        type="button"
+                        disabled={vipBusy}
+                        onClick={() => handleVipAction(vipDays)}
+                        className={BTN_PRIMARY}
+                      >
+                        {t.users.grantVipCustom}
+                      </button>
+                    </div>
+                    {isVip && (
+                      <button
+                        type="button"
+                        disabled={vipBusy}
+                        onClick={() => handleVipAction(0)}
+                        className={BTN_DANGER}
+                      >
+                        {t.users.revokeVip}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {/* Direct Message Box */}
               {canMessage && (

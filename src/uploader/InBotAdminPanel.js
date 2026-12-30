@@ -25,9 +25,11 @@ import {
   deleteBatchCascade,
   deleteForceJoinChannelCascade,
   getManagedBotStats,
+  getManagerBotUsername,
   mergeBotSettings,
   resolvePublicBotUsername,
 } from '../services/ManagedBotService.js';
+import { isPaidStarsFilesAllowed } from '../services/ManagedBotCascade.js';
 import { platformSettingsService } from '../core/settings/PlatformSettings.js';
 import { rateLimiter } from '../core/limits/RateLimiter.js';
 import { detectMedia, getMaxBatchFiles, uploadHandler } from './UploadHandler.js';
@@ -744,6 +746,48 @@ export class InBotAdminPanel {
       messageId,
       {
         ...richMessage().header(isPack ? '📦' : '📁', title).card(rows).build(),
+        reply_markup: kb.buildMarkup(),
+      },
+      { botId: bot.botId },
+    );
+  }
+
+  async _renderPaidStarsVipRequired({ bot, client, chatId, messageId, kind, itemId, currentPrice = 0, settings = {}, lang = 'fa' }) {
+    const managerUsername = await getManagerBotUsername().catch(() => null);
+    const vipPrice = Math.max(0, Number(settings?.vipStarPrice || 0));
+    const vipDays = Math.max(1, Number(settings?.vipDurationDays || 30));
+    const vipSalesOpen = Boolean(settings?.vipEnabled) && vipPrice > 0;
+
+    const desc = vipSalesOpen
+      ? i18n.t('uploader:panel.vip_required_desc', { price: vipPrice, days: vipDays }, lang)
+      : i18n.t('uploader:panel.vip_required_desc_paused', {}, lang);
+
+    const kb = inlineKeyboard();
+    if (vipSalesOpen && managerUsername) {
+      kb.url(
+        i18n.t('uploader:panel.btn_buy_vip_manager', {}, lang),
+        `https://t.me/${managerUsername}?start=buy_vip`,
+        { style: 'primary' },
+      ).row();
+    }
+    if (Number(currentPrice || 0) > 0) {
+      kb.button(
+        i18n.t('uploader:panel.btn_make_free', {}, lang),
+        `adm:${kind}:free:${itemId}`,
+        { style: 'success' },
+      ).row();
+    }
+    kb.button(i18n.t('core:nav.back', {}, lang), `adm:${kind}:open:${itemId}`).row();
+
+    await this._editOrSend(
+      client,
+      chatId,
+      messageId,
+      {
+        ...richMessage()
+          .header('👑', i18n.t('uploader:panel.vip_required_title', {}, lang))
+          .quote(desc)
+          .build(),
         reply_markup: kb.buildMarkup(),
       },
       { botId: bot.botId },
@@ -1678,9 +1722,41 @@ export class InBotAdminPanel {
         return true;
       }
 
+      if (action === 'free') {
+        const itemId = Number(parts[3]);
+        await db.update(table).set({ starPrice: 0 }).where(and(eq(table.id, itemId), eq(table.botId, bot.botId))).run();
+        await this._renderItemDetail({ bot, client, chatId, kind, itemId, access, lang, messageId });
+        await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
+        return true;
+      }
+
       if (action === 'ed') {
         const field = parts[3];
         const itemId = Number(parts[4]);
+        if (field === 'price') {
+          const settings = await platformSettingsService.getAll();
+          const eligibility = await isPaidStarsFilesAllowed(bot.ownerUserId, settings);
+          if (!eligibility.allowed) {
+            const existingItem = await db
+              .select({ starPrice: table.starPrice })
+              .from(table)
+              .where(and(eq(table.id, itemId), eq(table.botId, bot.botId)))
+              .get();
+            await this._renderPaidStarsVipRequired({
+              bot,
+              client,
+              chatId,
+              messageId,
+              kind,
+              itemId,
+              currentPrice: Number(existingItem?.starPrice || 0),
+              settings,
+              lang,
+            });
+            await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
+            return true;
+          }
+        }
         const promptMap = {
           del: 'manager:files.ask_delete_sec',
           cap: 'manager:files.ask_caption',
@@ -2514,7 +2590,31 @@ export class InBotAdminPanel {
           await client.sendMessage({ chat_id: chatId, ...richMessage().text(i18n.t('core:errors.invalid_input', {}, lang)).build() });
           return true;
         }
-        patch = { starPrice: Math.floor(stars) };
+        const cleanStars = Math.floor(stars);
+        if (cleanStars > 0) {
+          const eligibility = await isPaidStarsFilesAllowed(bot.ownerUserId, platformSettings);
+          if (!eligibility.allowed) {
+            await this._setPending(bot.botId, chatId, null);
+            const existingItem = await db
+              .select({ starPrice: table.starPrice })
+              .from(table)
+              .where(and(eq(table.id, itemId), eq(table.botId, bot.botId)))
+              .get();
+            await this._renderPaidStarsVipRequired({
+              bot,
+              client,
+              chatId,
+              messageId: null,
+              kind: isPack ? 'pack' : 'file',
+              itemId,
+              currentPrice: Number(existingItem?.starPrice || 0),
+              settings: platformSettings || (await platformSettingsService.getAll()),
+              lang,
+            });
+            return true;
+          }
+        }
+        patch = { starPrice: cleanStars };
       }
 
       if (patch) {

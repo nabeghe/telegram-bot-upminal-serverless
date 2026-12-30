@@ -623,6 +623,16 @@ export default function App() {
     }
   };
 
+  const handleSetUserVip = async (chatId, days) => {
+    try {
+      await callAdminApi('setUserVip', { chatId, days });
+      notify(t.users?.vipUpdated || '✅');
+      await fetchUsers(usersMeta.page, usersMeta.q);
+    } catch (err) {
+      notify(err.message);
+    }
+  };
+
   const handleInspectBot = async (botId) => {
     try {
       return await callAdminApi('getBotDetails', { botId });
@@ -1062,6 +1072,7 @@ export default function App() {
           onToggleBan={handleToggleUserBan}
           onInspectUser={handleInspectUser}
           onSendDirectMessage={handleSendDirectMessage}
+          onSetUserVip={handleSetUserVip}
           onExportUsers={() => handleExportReport('users', 'csv')}
         />
       )}

@@ -121,7 +121,12 @@
     "autodel_desc": "Pick a preset below (10s–60s) or send any custom number of seconds (0 = disabled):",
     "btn_add_bot_channel": "➕ Add @{username} as Channel Admin",
     "fj_use_suggested": "✅ Use Title: {title}",
-    "fj_use_public_link": "🔗 Use Public Link: @{username}"
+    "fj_use_public_link": "🔗 Use Public Link: @{username}",
+    "vip_required_title": "VIP Subscription Required",
+    "vip_required_desc": "Selling files and packs for Telegram Stars (XTR) requires an active VIP subscription.\n\nGet VIP ({days} days — {price} ⭐️) on the Manager Bot to set Stars prices on your files/packs and keep 100% of your bot's Stars revenue.",
+    "vip_required_desc_paused": "Selling files and packs for Telegram Stars (XTR) requires an active VIP subscription. VIP purchases are currently paused by the platform admin.",
+    "btn_buy_vip_manager": "👑 Get VIP on Manager Bot",
+    "btn_make_free": "🆓 Set to Free (0 Stars)"
   },
   "wiz": {
     "step_media_title": "Guided Upload — Step 1 of 8",
@@ -160,6 +165,7 @@
   "paid": {
     "invoice_title": "Unlock {title}",
     "invoice_desc": "Pay {price} Telegram Stars to permanently unlock and receive this file/pack.",
-    "invoice_label": "Unlock Content"
+    "invoice_label": "Unlock Content",
+    "owner_vip_expired": "⏳ This paid item is temporarily unavailable while the bot owner's VIP plan is inactive."
   }
 }

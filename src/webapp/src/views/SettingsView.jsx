@@ -91,6 +91,16 @@ export function SettingsView({
                     checked={settings.vipSkipSponsor !== false}
                     onChange={(v) => setSettings({ ...settings, vipSkipSponsor: v })}
                   />
+                  <ToggleSwitch
+                    label={t.settings.vipRequireForPaidFiles}
+                    checked={settings.vipRequireForPaidFiles !== false}
+                    onChange={(v) => setSettings({ ...settings, vipRequireForPaidFiles: v })}
+                  />
+                </div>
+                <div className="rounded-xl bg-[#1a1f29] border border-slate-200/[0.1] px-3 py-2 text-xs text-slate-300 leading-relaxed">
+                  {settings.vipRequireForPaidFiles !== false
+                    ? t.settings.vipPaidFilesGatedHint
+                    : t.settings.vipFreeModeHint}
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <div>

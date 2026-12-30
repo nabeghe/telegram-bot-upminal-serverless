@@ -20,6 +20,7 @@ import {
   resolveManagedBotLang,
   deleteBatchCascade,
 } from '../services/ManagedBotService.js';
+import { isPaidStarsFilesAllowed } from '../services/ManagedBotCascade.js';
 import { formatUploaderMessage } from './MessageFormatter.js';
 import { generateBatchSecret } from './SecretGenerator.js';
 import { detectMedia, getMaxBatchFiles, uploadHandler } from './UploadHandler.js';
@@ -269,6 +270,11 @@ export class ManagedUpdateRouter {
     const nowSec = Math.floor(Date.now() / 1000);
     if (!item || !item.isActive || price <= 0 || Number(query.total_amount) !== price) {
       await reject('This item is no longer available or price changed.');
+      return;
+    }
+    const paidAllowed = await isPaidStarsFilesAllowed(bot.ownerUserId, platformSettings);
+    if (!paidAllowed.allowed) {
+      await reject('This paid item is temporarily unavailable.');
       return;
     }
     if (item.expiresAt && item.expiresAt > 0 && nowSec > item.expiresAt) {
@@ -734,6 +740,14 @@ export class ManagedUpdateRouter {
           )
           .get();
         if (!paid) {
+          const paidAllowed = await isPaidStarsFilesAllowed(bot.ownerUserId, platformSettings);
+          if (!paidAllowed.allowed) {
+            await client.sendMessage({
+              chat_id: chatId,
+              ...richMessage().quote(i18n.t('uploader:paid.owner_vip_expired', {}, lang)).build(),
+            });
+            return;
+          }
           await this._sendUnlockInvoice({
             client,
             chatId,
@@ -1113,6 +1127,14 @@ export class ManagedUpdateRouter {
             )
             .get();
           if (!paid) {
+            const paidAllowed = await isPaidStarsFilesAllowed(bot.ownerUserId, platformSettings);
+            if (!paidAllowed.allowed) {
+              await client.sendMessage({
+                chat_id: chatId,
+                ...richMessage().quote(i18n.t('uploader:paid.owner_vip_expired', {}, lang)).build(),
+              });
+              return true;
+            }
             await this._sendUnlockInvoice({
               client,
               chatId,
@@ -1181,6 +1203,14 @@ export class ManagedUpdateRouter {
           )
           .get();
         if (!paid) {
+          const paidAllowed = await isPaidStarsFilesAllowed(bot.ownerUserId, platformSettings);
+          if (!paidAllowed.allowed) {
+            await client.sendMessage({
+              chat_id: chatId,
+              ...richMessage().quote(i18n.t('uploader:paid.owner_vip_expired', {}, lang)).build(),
+            });
+            return true;
+          }
           await this._sendUnlockInvoice({
             client,
             chatId,

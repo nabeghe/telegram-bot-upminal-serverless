@@ -76,11 +76,15 @@ export async function sendVipInvoice({ chatId, userId, settings, lang = 'fa' }) 
   const price = Math.max(0, Number(settings?.vipStarPrice || 0));
   const days = Math.max(1, Number(settings?.vipDurationDays || 30));
   if (!settings?.vipEnabled || price <= 0) return false;
+  const descKey =
+    settings?.vipRequireForPaidFiles !== false
+      ? 'manager:vip.invoice_desc_paid_files'
+      : 'manager:vip.invoice_desc';
   await api.sendInvoice({
     chat_id: chatId,
     title: i18n.t('manager:vip.invoice_title', { days }, lang),
     description: i18n.t(
-      'manager:vip.invoice_desc',
+      descKey,
       { days, slots: Number(settings.vipExtraBotSlots || 0) },
       lang,
     ),

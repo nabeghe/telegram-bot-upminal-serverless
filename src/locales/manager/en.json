@@ -300,8 +300,10 @@
     "disabled": "VIP subscriptions are currently disabled.",
     "invoice_title": "VIP Subscription ({days} Days)",
     "invoice_desc": "Bypass global sponsor force-join + {slots} bonus bot creation slots for {days} days.",
+    "invoice_desc_paid_files": "Unlock Paid Stars Files on your bots + bypass global sponsor force-join + {slots} bonus bot slots for {days} days.",
     "invoice_label": "VIP Plan ({days}d)",
     "paid_title": "VIP Subscription Activated!",
-    "paid_desc": "👑 Your VIP plan is active for {days} days (until {until}).\nYou now bypass global sponsor force-join and have +{slots} bonus bot slots."
+    "paid_desc": "👑 Your VIP plan is active for {days} days (until {until}).\nYou now bypass global sponsor force-join and have +{slots} bonus bot slots.",
+    "paid_desc_paid_files": "👑 Your VIP plan is active for {days} days (until {until}).\nPaid Stars Files are now unlocked on your bots, you bypass global sponsor force-join, and you have +{slots} bonus bot slots."
   }
 }

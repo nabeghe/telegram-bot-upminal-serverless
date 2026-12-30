@@ -18,6 +18,7 @@ export function UsersView({
   onToggleBan,
   onInspectUser,
   onSendDirectMessage,
+  onSetUserVip,
   onExportUsers,
 }) {
   const [confirmBanUser, setConfirmBanUser] = useState(null);
@@ -35,6 +36,12 @@ export function UsersView({
     } finally {
       setDetailLoading(false);
     }
+  };
+
+  const handleSetVipInModal = async (chatId, days) => {
+    await onSetUserVip?.(chatId, days);
+    const refreshed = await onInspectUser?.(chatId);
+    if (refreshed) setDetailData(refreshed);
   };
 
   const handleBanClick = (user) => {
@@ -267,8 +274,10 @@ export function UsersView({
         detail={detailData}
         loading={detailLoading}
         canMessage={canMessage}
+        canManageVip={canGrantSlots}
         onClose={() => setDetailOpen(false)}
         onSendMessage={onSendDirectMessage}
+        onSetUserVip={handleSetVipInModal}
       />
     </div>
   );

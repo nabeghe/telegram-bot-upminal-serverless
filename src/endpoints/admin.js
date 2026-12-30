@@ -1095,6 +1095,42 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
       return { chatId, isBanned: nextBanned };
     }
 
+    case 'setUserVip': {
+      await requirePerm(callerId, 'users.slots');
+      const targetChatId = Number(payload.chatId);
+      const rawDays = Number(payload.days);
+      if (!targetChatId || !Number.isFinite(rawDays) || rawDays < 0 || rawDays > 3650) {
+        throw new EndpointError('Valid chatId and days (0..3650) are required', { code: 'INVALID_INPUT' });
+      }
+      const existing = await db
+        .select({ chatId: chats.chatId, vipUntil: chats.vipUntil })
+        .from(chats)
+        .where(eq(chats.chatId, targetChatId))
+        .get();
+      if (!existing) {
+        throw new EndpointError('User not found', { code: 'NOT_FOUND' });
+      }
+      const nowSec = Math.floor(Date.now() / 1000);
+      const days = Math.floor(rawDays);
+      const nextVipUntil =
+        days === 0
+          ? 0
+          : Math.max(nowSec, Number(existing.vipUntil || 0)) + days * 86400;
+      await db
+        .update(chats)
+        .set({ vipUntil: nextVipUntil, updatedAt: new Date() })
+        .where(eq(chats.chatId, targetChatId))
+        .run();
+      await logAdminAction({
+        adminUserId: callerId,
+        action: days === 0 ? 'user.vip_revoke' : 'user.vip_grant',
+        targetType: 'user',
+        targetId: String(targetChatId),
+        details: { days, vipUntil: nextVipUntil },
+      });
+      return { chatId: targetChatId, vipUntil: nextVipUntil };
+    }
+
     case 'getUserDetails': {
       await requirePerm(callerId, 'users.view');
       const chatId = Number(payload.chatId);
