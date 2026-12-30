@@ -24,6 +24,7 @@ import {
   getUserBotQuota,
   syncOwnerLanguageToManagedBots,
 } from '../services/ManagedBotService.js';
+import { formatShortDate } from '../utils/formatDate.js';
 
 registerAllActivities();
 
@@ -137,7 +138,7 @@ export default async function handleMessage(message, ctx) {
 
       if (!isBanned) {
         const quotaAfterPay = await getUserBotQuota(userId, settings);
-        const untilDate = new Date(nextVipUntil * 1000).toISOString().slice(0, 10);
+        const untilDate = formatShortDate(nextVipUntil, lang);
         const msg = richMessage()
           .header('👑', i18n.t('manager:vip.paid_title', {}, lang))
           .quote(
@@ -164,19 +165,25 @@ export default async function handleMessage(message, ctx) {
   }
 
   if (isBanned) {
-    await api.sendMessage({
-      chat_id: chatId,
-      ...richMessage().quote(i18n.t('core:errors.banned', {}, lang)).build(),
-    });
+    const rl = await rateLimiter.check('mgr:ban', userId, 1);
+    if (rl.allowed) {
+      await api.sendMessage({
+        chat_id: chatId,
+        ...richMessage().quote(i18n.t('core:errors.banned', {}, lang)).build(),
+      });
+    }
     return;
   }
 
   if (settings.maintenanceMode && !isAdmin) {
-    const maintText = lang === 'fa' ? settings.maintenanceMessageFa : settings.maintenanceMessageEn;
-    await api.sendMessage({
-      chat_id: chatId,
-      ...richMessage().quote(maintText || i18n.t('core:errors.maintenance', {}, lang)).build(),
-    });
+    const rl = await rateLimiter.check('mgr:maint', userId, 1);
+    if (rl.allowed) {
+      const maintText = lang === 'fa' ? settings.maintenanceMessageFa : settings.maintenanceMessageEn;
+      await api.sendMessage({
+        chat_id: chatId,
+        ...richMessage().quote(maintText || i18n.t('core:errors.maintenance', {}, lang)).build(),
+      });
+    }
     return;
   }
 
@@ -293,7 +300,16 @@ export default async function handleMessage(message, ctx) {
         platformSettings: settings,
         lang,
       });
-      await api.sendMessage({ chat_id: chatId, ...prompt });
+      try {
+        await api.sendMessage({ chat_id: chatId, ...prompt });
+      } catch (err) {
+        if (err?.code === 400 && /can't parse entities/i.test(String(err?.description || ''))) {
+          const { parse_mode: _ignored, ...plainPrompt } = prompt;
+          await api.sendMessage({ chat_id: chatId, ...plainPrompt });
+        } else {
+          throw err;
+        }
+      }
       return;
     }
   }

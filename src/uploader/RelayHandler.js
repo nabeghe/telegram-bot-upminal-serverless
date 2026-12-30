@@ -33,20 +33,26 @@ export class RelayHandler {
     const text = (message.text || '').trim();
 
     if (platformSettings?.maintenanceMode && !(await adminManager.isAdmin(userId))) {
-      const maintText = lang === 'fa' ? platformSettings.maintenanceMessageFa : platformSettings.maintenanceMessageEn;
-      await client.sendMessage({
-        chat_id: chatId,
-        ...richMessage().quote(maintText || i18n.t('core:errors.maintenance', {}, lang)).build(),
-      });
+      const rl = await rateLimiter.check(`relay:maint:${bot.botId}`, userId, 1);
+      if (rl.allowed) {
+        const maintText = lang === 'fa' ? platformSettings.maintenanceMessageFa : platformSettings.maintenanceMessageEn;
+        await client.sendMessage({
+          chat_id: chatId,
+          ...richMessage().quote(maintText || i18n.t('core:errors.maintenance', {}, lang)).build(),
+        });
+      }
       return;
     }
 
     const relayUserRow = await this._upsertRelayChat(bot, message.chat, from, lang);
     if (relayUserRow?.isBanned && userId !== Number(bot.ownerUserId)) {
-      await client.sendMessage({
-        chat_id: chatId,
-        ...richMessage().quote(i18n.t('core:errors.banned', {}, lang)).build(),
-      });
+      const rl = await rateLimiter.check(`relay:ban:${bot.botId}`, userId, 1);
+      if (rl.allowed) {
+        await client.sendMessage({
+          chat_id: chatId,
+          ...richMessage().quote(i18n.t('core:errors.banned', {}, lang)).build(),
+        });
+      }
       return;
     }
 
@@ -206,22 +212,28 @@ export class RelayHandler {
     const payload = data.slice(7);
 
     if (platformSettings?.maintenanceMode && !(await adminManager.isAdmin(userId))) {
-      const maintText = lang === 'fa' ? platformSettings.maintenanceMessageFa : platformSettings.maintenanceMessageEn;
-      await client.answerCallbackQuery({
-        callback_query_id: callbackQuery.id,
-        text: (maintText || i18n.t('core:errors.maintenance', {}, lang)).slice(0, 190),
-        show_alert: true,
-      });
+      const rl = await rateLimiter.check(`relay:maint:${bot.botId}`, userId, 2);
+      if (rl.allowed) {
+        const maintText = lang === 'fa' ? platformSettings.maintenanceMessageFa : platformSettings.maintenanceMessageEn;
+        await client.answerCallbackQuery({
+          callback_query_id: callbackQuery.id,
+          text: (maintText || i18n.t('core:errors.maintenance', {}, lang)).slice(0, 190),
+          show_alert: true,
+        });
+      }
       return;
     }
 
     const relayUserRow = await this._upsertRelayChat(bot, callbackQuery.message?.chat, callbackQuery.from, lang);
     if (relayUserRow?.isBanned && userId !== Number(bot.ownerUserId)) {
-      await client.answerCallbackQuery({
-        callback_query_id: callbackQuery.id,
-        text: i18n.t('core:errors.banned', {}, lang),
-        show_alert: true,
-      });
+      const rl = await rateLimiter.check(`relay:ban:${bot.botId}`, userId, 2);
+      if (rl.allowed) {
+        await client.answerCallbackQuery({
+          callback_query_id: callbackQuery.id,
+          text: i18n.t('core:errors.banned', {}, lang),
+          show_alert: true,
+        });
+      }
       return;
     }
 

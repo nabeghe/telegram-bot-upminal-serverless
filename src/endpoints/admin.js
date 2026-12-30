@@ -499,24 +499,51 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
           .all(),
       ]);
 
-      const items = [];
-      for (const b of slice) {
-        const [agg, usersCount] = await Promise.all([
-          db.get(
-            sql`SELECT COUNT(*) AS files, COALESCE(SUM(download_count), 0) AS downloads FROM bot_files WHERE bot_id = ${b.botId}`,
-          ),
-          db.$count(
-            botChats,
-            and(eq(botChats.botId, b.botId), eq(botChats.type, 'private'), eq(botChats.status, 'active')),
-          ),
+      const botIds = slice.map((b) => Number(b.botId));
+      const filesMap = new Map();
+      const usersMap = new Map();
+      if (botIds.length > 0) {
+        const [fileAggRows, userAggRows] = await Promise.all([
+          db
+            .select({
+              botId: botFiles.botId,
+              files: sql`COUNT(*)`,
+              downloads: sql`COALESCE(SUM(${botFiles.downloadCount}), 0)`,
+            })
+            .from(botFiles)
+            .where(inArray(botFiles.botId, botIds))
+            .groupBy(botFiles.botId)
+            .all(),
+          db
+            .select({
+              botId: botChats.botId,
+              cnt: sql`COUNT(*)`,
+            })
+            .from(botChats)
+            .where(and(inArray(botChats.botId, botIds), eq(botChats.type, 'private'), eq(botChats.status, 'active')))
+            .groupBy(botChats.botId)
+            .all(),
         ]);
-        items.push({
-          ...b,
-          filesCount: Number(agg?.files || 0),
-          downloadsCount: Number(agg?.downloads || 0),
-          usersCount,
-        });
+        for (const r of fileAggRows || []) {
+          filesMap.set(Number(r.botId), {
+            files: Number(r.files || 0),
+            downloads: Number(r.downloads || 0),
+          });
+        }
+        for (const r of userAggRows || []) {
+          usersMap.set(Number(r.botId), Number(r.cnt || 0));
+        }
       }
+
+      const items = slice.map((b) => {
+        const f = filesMap.get(Number(b.botId));
+        return {
+          ...b,
+          filesCount: f?.files || 0,
+          downloadsCount: f?.downloads || 0,
+          usersCount: usersMap.get(Number(b.botId)) || 0,
+        };
+      });
       return { items, total, page, pageSize };
     }
 
@@ -1129,10 +1156,25 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
           disable_web_page_preview: true,
         });
       } catch (err) {
-        throw new EndpointError(
-          `Failed to deliver message: ${err?.description || err?.message || 'Telegram API error'}`,
-          { code: 'DELIVERY_FAILED' },
-        );
+        if (err?.code === 400 && /can't parse entities/i.test(String(err?.description || ''))) {
+          try {
+            await api.sendMessage({
+              chat_id: chatId,
+              text: text.slice(0, 4000),
+              disable_web_page_preview: true,
+            });
+          } catch (plainErr) {
+            throw new EndpointError(
+              `Failed to deliver message: ${plainErr?.description || plainErr?.message || 'Telegram API error'}`,
+              { code: 'DELIVERY_FAILED' },
+            );
+          }
+        } else {
+          throw new EndpointError(
+            `Failed to deliver message: ${err?.description || err?.message || 'Telegram API error'}`,
+            { code: 'DELIVERY_FAILED' },
+          );
+        }
       }
       await logAdminAction({
         adminUserId: callerId,

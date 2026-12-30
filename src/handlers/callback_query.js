@@ -26,22 +26,28 @@ export default async function handleCallbackQuery(callbackQuery, ctx) {
   }
 
   if (isBanned) {
-    await api.answerCallbackQuery({
-      callback_query_id: callbackQuery.id,
-      text: i18n.t('core:errors.banned', {}, lang),
-      show_alert: true,
-    });
+    const rl = await rateLimiter.check('mgr:ban', userId, 2);
+    if (rl.allowed) {
+      await api.answerCallbackQuery({
+        callback_query_id: callbackQuery.id,
+        text: i18n.t('core:errors.banned', {}, lang),
+        show_alert: true,
+      });
+    }
     return;
   }
 
   const isAdmin = await adminManager.isAdmin(userId);
   const settings = await platformSettingsService.getAll();
   if (settings.maintenanceMode && !isAdmin) {
-    await api.answerCallbackQuery({
-      callback_query_id: callbackQuery.id,
-      text: i18n.t('core:errors.maintenance', {}, lang),
-      show_alert: true,
-    });
+    const rl = await rateLimiter.check('mgr:maint', userId, 2);
+    if (rl.allowed) {
+      await api.answerCallbackQuery({
+        callback_query_id: callbackQuery.id,
+        text: i18n.t('core:errors.maintenance', {}, lang),
+        show_alert: true,
+      });
+    }
     return;
   }
 
@@ -123,7 +129,16 @@ export default async function handleCallbackQuery(callbackQuery, ctx) {
           platformSettings: settings,
           lang,
         });
-        await api.sendMessage({ chat_id: chatId, ...prompt });
+        try {
+          await api.sendMessage({ chat_id: chatId, ...prompt });
+        } catch (err) {
+          if (err?.code === 400 && /can't parse entities/i.test(String(err?.description || ''))) {
+            const { parse_mode: _ignored, ...plainPrompt } = prompt;
+            await api.sendMessage({ chat_id: chatId, ...plainPrompt });
+          } else {
+            throw err;
+          }
+        }
         await api.answerCallbackQuery({ callback_query_id: callbackQuery.id });
         return;
       }

@@ -121,20 +121,38 @@ export async function provisionManagedBot({ ownerUserId, botUser, lang = 'fa' })
     .where(eq(managedBots.botId, Number(botUser.id)))
     .get();
 
+  const ownerLockKey = `provision:owner:${Number(ownerUserId)}`;
+  let acquiredOwnerLock = false;
   if (!existing) {
     if (!settings.allowNewBots) {
       return { ok: false, reason: 'NEW_BOTS_DISABLED' };
     }
+    // Prevent concurrent new-bot creations by the same user from racing past the free bot quota
+    acquiredOwnerLock = await kv.add(ownerLockKey, Number(botUser.id), { ttl: 10 }).catch(() => true);
+    if (!acquiredOwnerLock) {
+      const lockedBotId = await kv.get(ownerLockKey).catch(() => null);
+      if (Number(lockedBotId) !== Number(botUser.id)) {
+        const quota = await getUserBotQuota(ownerUserId, settings);
+        return { ok: false, reason: 'LIMIT_REACHED', max: quota.effectiveLimit, quota };
+      }
+    }
     const quota = await getUserBotQuota(ownerUserId, settings);
     if (!quota.canCreate) {
+      if (acquiredOwnerLock) await kv.delete(ownerLockKey).catch(() => {});
       return { ok: false, reason: 'LIMIT_REACHED', max: quota.effectiveLimit, quota };
     }
   }
 
-  // Retrieve Managed Bot token via Telegram Bot API `getManagedBotToken`
-  const token = await api.getManagedBotToken({ user_id: Number(botUser.id) });
-  if (!token || typeof token !== 'string') {
-    throw new Error('Failed to obtain managed bot token from Telegram');
+  let token;
+  try {
+    // Retrieve Managed Bot token via Telegram Bot API `getManagedBotToken`
+    token = await api.getManagedBotToken({ user_id: Number(botUser.id) });
+    if (!token || typeof token !== 'string') {
+      throw new Error('Failed to obtain managed bot token from Telegram');
+    }
+  } catch (err) {
+    if (acquiredOwnerLock) await kv.delete(ownerLockKey).catch(() => {});
+    throw err;
   }
 
   const nowSec = Math.floor(Date.now() / 1000);
@@ -195,6 +213,9 @@ export async function provisionManagedBot({ ownerUserId, botUser, lang = 'fa' })
 
   if (consumedPendingRole) {
     await kv.delete(`pending_bot_role:${ownerUserId}`).catch(() => {});
+  }
+  if (acquiredOwnerLock) {
+    await kv.delete(ownerLockKey).catch(() => {});
   }
 
   // Deduplicate initial Telegram setup & poller wakeup when both

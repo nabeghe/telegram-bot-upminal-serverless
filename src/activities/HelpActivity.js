@@ -9,6 +9,7 @@ const HELP_SECTIONS = [
   { id: 'relay', icon: '🔀' },
   { id: 'access', icon: '📢' },
   { id: 'settings', icon: '⚙️' },
+  { id: 'terms', icon: '⚖️' },
 ];
 
 export class HelpActivity extends Activity {

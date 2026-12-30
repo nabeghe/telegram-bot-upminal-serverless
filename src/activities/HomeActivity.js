@@ -7,6 +7,7 @@ import { richMessage, replyKeyboard, inlineKeyboard } from '../core/ui/RichMessa
 import { adminManager } from '../core/auth/AdminManager.js';
 import { platformSettingsService } from '../core/settings/PlatformSettings.js';
 import { getUserBotQuota, getUserPortfolioStats } from '../services/ManagedBotService.js';
+import { formatShortDate } from '../utils/formatDate.js';
 
 export function getSupportButtonLabel(settings, lang = 'fa') {
   if (!settings?.supportEnabled) return null;
@@ -153,7 +154,7 @@ export class HomeActivity extends Activity {
       { icon: '📥', label: i18n.t('manager:home.stats_downloads', {}, lang), value: stats.downloadsCount },
     ];
     if (quota.isVip) {
-      const untilDate = new Date(quota.vipUntil * 1000).toISOString().slice(0, 10);
+      const untilDate = formatShortDate(quota.vipUntil, lang);
       cardRows.push({
         icon: '👑',
         label: i18n.t('manager:vip.status_label', {}, lang),

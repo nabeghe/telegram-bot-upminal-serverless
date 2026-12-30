@@ -102,19 +102,25 @@ export class ManagedUpdateRouter {
     const userId = first.from.id;
 
     if (userRow.isBanned && Number(userId) !== Number(bot.ownerUserId)) {
-      await client.sendMessage({
-        chat_id: chatId,
-        ...richMessage().quote(i18n.t('uploader:banned', {}, lang)).build(),
-      });
+      const rl = await rateLimiter.check(`bot:ban:${bot.botId}`, userId, 1);
+      if (rl.allowed) {
+        await client.sendMessage({
+          chat_id: chatId,
+          ...richMessage().quote(i18n.t('uploader:banned', {}, lang)).build(),
+        });
+      }
       return;
     }
 
     if (platformSettings?.maintenanceMode && !(await adminManager.isAdmin(userId))) {
-      const maintText = lang === 'fa' ? platformSettings.maintenanceMessageFa : platformSettings.maintenanceMessageEn;
-      await client.sendMessage({
-        chat_id: chatId,
-        ...richMessage().quote(maintText || i18n.t('core:errors.maintenance', {}, lang)).build(),
-      });
+      const rl = await rateLimiter.check(`bot:maint:${bot.botId}`, userId, 1);
+      if (rl.allowed) {
+        const maintText = lang === 'fa' ? platformSettings.maintenanceMessageFa : platformSettings.maintenanceMessageEn;
+        await client.sendMessage({
+          chat_id: chatId,
+          ...richMessage().quote(maintText || i18n.t('core:errors.maintenance', {}, lang)).build(),
+        });
+      }
       return;
     }
 
@@ -445,19 +451,25 @@ export class ManagedUpdateRouter {
     const userId = message.from.id;
 
     if (userRow.isBanned && Number(userId) !== Number(bot.ownerUserId)) {
-      await client.sendMessage({
-        chat_id: chatId,
-        ...richMessage().quote(i18n.t('uploader:banned', {}, lang)).build(),
-      });
+      const rl = await rateLimiter.check(`bot:ban:${bot.botId}`, userId, 1);
+      if (rl.allowed) {
+        await client.sendMessage({
+          chat_id: chatId,
+          ...richMessage().quote(i18n.t('uploader:banned', {}, lang)).build(),
+        });
+      }
       return;
     }
 
     if (platformSettings?.maintenanceMode && !(await adminManager.isAdmin(userId))) {
-      const maintText = lang === 'fa' ? platformSettings.maintenanceMessageFa : platformSettings.maintenanceMessageEn;
-      await client.sendMessage({
-        chat_id: chatId,
-        ...richMessage().quote(maintText || i18n.t('core:errors.maintenance', {}, lang)).build(),
-      });
+      const rl = await rateLimiter.check(`bot:maint:${bot.botId}`, userId, 1);
+      if (rl.allowed) {
+        const maintText = lang === 'fa' ? platformSettings.maintenanceMessageFa : platformSettings.maintenanceMessageEn;
+        await client.sendMessage({
+          chat_id: chatId,
+          ...richMessage().quote(maintText || i18n.t('core:errors.maintenance', {}, lang)).build(),
+        });
+      }
       return;
     }
 
@@ -765,21 +777,27 @@ export class ManagedUpdateRouter {
     const lang = userRow.lang;
 
     if (userRow.isBanned && Number(callbackQuery.from.id) !== Number(bot.ownerUserId)) {
-      await client.answerCallbackQuery({
-        callback_query_id: callbackQuery.id,
-        text: i18n.t('uploader:banned', {}, lang),
-        show_alert: true,
-      });
+      const rl = await rateLimiter.check(`bot:ban:${bot.botId}`, callbackQuery.from.id, 2);
+      if (rl.allowed) {
+        await client.answerCallbackQuery({
+          callback_query_id: callbackQuery.id,
+          text: i18n.t('uploader:banned', {}, lang),
+          show_alert: true,
+        });
+      }
       return;
     }
 
     if (platformSettings?.maintenanceMode && !(await adminManager.isAdmin(callbackQuery.from.id))) {
-      const maintText = lang === 'fa' ? platformSettings.maintenanceMessageFa : platformSettings.maintenanceMessageEn;
-      await client.answerCallbackQuery({
-        callback_query_id: callbackQuery.id,
-        text: (maintText || i18n.t('core:errors.maintenance', {}, lang)).slice(0, 190),
-        show_alert: true,
-      });
+      const rl = await rateLimiter.check(`bot:maint:${bot.botId}`, callbackQuery.from.id, 2);
+      if (rl.allowed) {
+        const maintText = lang === 'fa' ? platformSettings.maintenanceMessageFa : platformSettings.maintenanceMessageEn;
+        await client.answerCallbackQuery({
+          callback_query_id: callbackQuery.id,
+          text: (maintText || i18n.t('core:errors.maintenance', {}, lang)).slice(0, 190),
+          show_alert: true,
+        });
+      }
       return;
     }
 

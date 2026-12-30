@@ -1,6 +1,10 @@
 import { db, kv, tasks } from 'sdk';
 import { eq, and, lte, asc, inArray } from 'sdk/db';
-import { scheduledDeletions } from '../../tgcloud/schema.js';
+import {
+  scheduledDeletions,
+  globalForceJoinMembers,
+  botForceJoinMembers,
+} from '../../tgcloud/schema.js';
 
 const CLEANUP_LOCK_KEY = 'deletions:cleanup:lock';
 const CLEANUP_LOCK_TTL_SEC = 30;
@@ -10,6 +14,59 @@ const MAX_MESSAGES_PER_TASK = 30;
 const MAX_CHATS_PER_TASK = 10;
 const MAX_CHAIN_DEPTH = 20;
 const CHAIN_DELAY_SECONDS = 2;
+
+async function pruneStaleRecords(nowSec) {
+  // Run at most once per hour to avoid redundant DB scans every 5-minute cron tick
+  const shouldPrune = await kv.add('cleanup:prune_cooldown', 1, { ttl: 3600 }).catch(() => false);
+  if (!shouldPrune) return;
+
+  try {
+    const cutoffSec = nowSec - 14 * 86400;
+    const staleRows = await db
+      .select({ id: scheduledDeletions.id })
+      .from(scheduledDeletions)
+      .where(and(inArray(scheduledDeletions.status, ['done', 'failed']), lte(scheduledDeletions.deleteAt, cutoffSec)))
+      .limit(500)
+      .all();
+    if (staleRows && staleRows.length > 0) {
+      await db
+        .delete(scheduledDeletions)
+        .where(inArray(scheduledDeletions.id, staleRows.map((r) => r.id)))
+        .run();
+    }
+  } catch {}
+
+  const cacheCutoffSec = nowSec - 7 * 86400;
+  try {
+    const staleGlobalFj = await db
+      .select({ id: globalForceJoinMembers.id })
+      .from(globalForceJoinMembers)
+      .where(lte(globalForceJoinMembers.checkedAt, cacheCutoffSec))
+      .limit(500)
+      .all();
+    if (staleGlobalFj && staleGlobalFj.length > 0) {
+      await db
+        .delete(globalForceJoinMembers)
+        .where(inArray(globalForceJoinMembers.id, staleGlobalFj.map((r) => r.id)))
+        .run();
+    }
+  } catch {}
+
+  try {
+    const staleBotFj = await db
+      .select({ id: botForceJoinMembers.id })
+      .from(botForceJoinMembers)
+      .where(and(eq(botForceJoinMembers.counted, false), lte(botForceJoinMembers.checkedAt, cacheCutoffSec)))
+      .limit(500)
+      .all();
+    if (staleBotFj && staleBotFj.length > 0) {
+      await db
+        .delete(botForceJoinMembers)
+        .where(inArray(botForceJoinMembers.id, staleBotFj.map((r) => r.id)))
+        .run();
+    }
+  } catch {}
+}
 
 /**
  * Cron fallback (`*\/5 * * * *`) + high-scale self-chaining dispatcher.
@@ -47,6 +104,9 @@ export default async function cleanupDeletions(input = {}, ctx = {}) {
       .all();
 
     if (due.length === 0) {
+      if (depth === 0) {
+        await pruneStaleRecords(nowSec);
+      }
       try {
         await kv.set(
           'deletions:heartbeat',
@@ -141,23 +201,9 @@ export default async function cleanupDeletions(input = {}, ctx = {}) {
       }
     }
 
-    // Bounded retention prune on top-level cron runs: purge old done/failed rows (>14d) to prevent unbounded growth
+    // Bounded hourly retention prune on top-level cron runs when queue is drained
     if (depth === 0 && !hasBacklog) {
-      try {
-        const cutoffSec = nowSec - 14 * 86400;
-        const staleRows = await db
-          .select({ id: scheduledDeletions.id })
-          .from(scheduledDeletions)
-          .where(and(inArray(scheduledDeletions.status, ['done', 'failed']), lte(scheduledDeletions.deleteAt, cutoffSec)))
-          .limit(500)
-          .all();
-        if (staleRows && staleRows.length > 0) {
-          await db
-            .delete(scheduledDeletions)
-            .where(inArray(scheduledDeletions.id, staleRows.map((r) => r.id)))
-            .run();
-        }
-      } catch {}
+      await pruneStaleRecords(nowSec);
     }
 
     try {
