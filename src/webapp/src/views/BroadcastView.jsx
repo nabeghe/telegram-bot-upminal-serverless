@@ -166,12 +166,12 @@ export function BroadcastView({
         <Panel title={t.broadcast.title} subtitle={t.broadcast.subtitle}>
           <form onSubmit={onStartBroadcast} className="space-y-4">
             {/* Target & Audience */}
-            <div className="space-y-3 rounded-lg bg-[#0a0a0d] border border-white/[0.07] p-3.5">
+            <div className="space-y-3.5 rounded-xl bg-[#1a1f29] border border-slate-200/[0.12] p-4">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-zinc-300">
+                <span className="text-sm font-semibold text-slate-100">
                   {t.broadcast.targetSection}
                 </span>
-                <span className="text-xs font-mono tabular-nums px-2 py-0.5 rounded bg-white/[0.06] text-zinc-200">
+                <span className="text-xs font-mono tabular-nums px-2.5 py-0.5 rounded-md bg-slate-200/[0.12] text-slate-100">
                   {t.broadcast.estimated}: {estimating ? '...' : estimatedRecipients}
                 </span>
               </div>
@@ -225,11 +225,11 @@ export function BroadcastView({
               )}
 
               {/* Chat Type Multi-Select */}
-              <div className="space-y-1.5">
-                <label className="block text-[11px] text-zinc-400">
+              <div className="space-y-2">
+                <label className="block text-sm text-slate-200">
                   {t.broadcast.chatTypesLabel}
                 </label>
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap gap-2">
                   {CHAT_TYPES.map((ct) => {
                     const active = (broadcastForm.chatTypes || ['private']).includes(ct.id);
                     const countHint =
@@ -241,17 +241,17 @@ export function BroadcastView({
                         key={ct.id}
                         type="button"
                         onClick={() => toggleChatType(ct.id)}
-                        className={`min-h-[34px] px-2.5 py-1 rounded-md text-xs border transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+                        className={`min-h-[38px] px-3 py-1.5 rounded-lg text-sm border transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
                           active
-                            ? 'bg-zinc-100 border-zinc-100 text-zinc-950 font-semibold'
-                            : 'bg-[#111114] border-white/[0.09] text-zinc-400 hover:text-zinc-200'
+                            ? 'bg-slate-100 border-slate-100 text-slate-950 font-semibold'
+                            : 'bg-[#222834] border-slate-200/[0.15] text-slate-200 hover:text-white'
                         }`}
                       >
                         <span>{t.broadcast[ct.labelKey]}</span>
                         {countHint !== null && countHint !== undefined && (
                           <span
-                            className={`text-[10px] font-mono tabular-nums ${
-                              active ? 'text-zinc-700' : 'text-zinc-500'
+                            className={`text-xs font-mono tabular-nums ${
+                              active ? 'text-slate-700' : 'text-slate-400'
                             }`}
                           >
                             {countHint}
@@ -266,16 +266,16 @@ export function BroadcastView({
               {/* Excluded / Ignored Chat IDs */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <label className="text-[11px] text-zinc-400">{t.broadcast.excludeLabel}</label>
+                  <label className="text-sm text-slate-200">{t.broadcast.excludeLabel}</label>
                   {excludedCount > 0 && (
-                    <span className="text-[11px] font-mono text-amber-300 tabular-nums">
+                    <span className="text-xs font-mono text-amber-200 tabular-nums">
                       {excludedCount} {t.broadcast.excludeCount}
                     </span>
                   )}
                 </div>
                 <textarea
                   rows="2"
-                  className={`${INPUT_CLS} font-mono text-xs`}
+                  className={`${INPUT_CLS} font-mono text-sm`}
                   placeholder={t.broadcast.excludePh}
                   value={broadcastForm.excludeChatIdsText}
                   onChange={(e) =>
@@ -286,29 +286,29 @@ export function BroadcastView({
             </div>
 
             {/* Content Mode Tabs */}
-            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-[#0a0a0d] border border-white/[0.07]">
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#1a1f29] border border-slate-200/[0.12]">
               <button
                 type="button"
                 onClick={() => setBroadcastForm({ ...broadcastForm, mode: 'text' })}
-                className={`min-h-[38px] rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                className={`min-h-[42px] rounded-lg text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                   !isCopyMode
-                    ? 'bg-zinc-100 text-zinc-950'
-                    : 'text-zinc-400 hover:text-zinc-200'
+                    ? 'bg-slate-100 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
                 }`}
               >
-                <FileText className="w-3.5 h-3.5" />
+                <FileText className="w-4 h-4" />
                 <span>{t.broadcast.modeText}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setBroadcastForm({ ...broadcastForm, mode: 'copy' })}
-                className={`min-h-[38px] rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                className={`min-h-[42px] rounded-lg text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                   isCopyMode
-                    ? 'bg-zinc-100 text-zinc-950'
-                    : 'text-zinc-400 hover:text-zinc-200'
+                    ? 'bg-slate-100 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
                 }`}
               >
-                <Copy className="w-3.5 h-3.5" />
+                <Copy className="w-4 h-4" />
                 <span>{t.broadcast.modeCopy}</span>
               </button>
             </div>
@@ -324,12 +324,12 @@ export function BroadcastView({
                 required
               />
             ) : (
-              <div className="space-y-2.5 rounded-lg bg-[#0a0a0d] border border-white/[0.07] p-3.5">
-                <p className="text-[11px] text-zinc-400 leading-relaxed">{t.broadcast.copyHint}</p>
-                <div className="flex items-center gap-2 rounded-lg bg-[#111114] border border-white/[0.09] px-3">
-                  <Link2 className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+              <div className="space-y-3 rounded-xl bg-[#1a1f29] border border-slate-200/[0.12] p-4">
+                <p className="text-sm text-slate-300 leading-relaxed">{t.broadcast.copyHint}</p>
+                <div className="flex items-center gap-2 rounded-xl bg-[#222834] border border-slate-200/[0.16] px-3.5">
+                  <Link2 className="w-4 h-4 text-slate-400 shrink-0" />
                   <input
-                    className="w-full min-h-[38px] bg-transparent text-xs text-zinc-100 placeholder:text-zinc-500 outline-none font-mono"
+                    className="w-full min-h-[42px] bg-transparent text-sm text-slate-50 placeholder:text-slate-400 outline-none font-mono"
                     placeholder={t.broadcast.copyLinkPh}
                     value={linkInput}
                     onChange={(e) => handleLinkPaste(e.target.value)}
@@ -373,16 +373,16 @@ export function BroadcastView({
             )}
 
             {/* Inline Keyboard Builder (All Modes) */}
-            <div className="space-y-2.5 rounded-lg bg-[#0a0a0d] border border-white/[0.07] p-3.5">
+            <div className="space-y-3 rounded-xl bg-[#1a1f29] border border-slate-200/[0.12] p-4">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-zinc-300">
+                <span className="text-sm font-semibold text-slate-100">
                   {t.broadcast.buttonsTitle}
                 </span>
                 <button
                   type="button"
                   disabled={buttons.length >= 8}
                   onClick={addButtonRow}
-                  className="h-7 px-2.5 rounded-md bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-40 text-zinc-200 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                  className="min-h-[34px] px-3 py-1 rounded-lg bg-slate-200/[0.1] hover:bg-slate-200/[0.18] disabled:opacity-40 text-slate-100 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>{t.broadcast.addRow}</span>
@@ -394,17 +394,17 @@ export function BroadcastView({
                   {buttons.map((row, rowIdx) => (
                     <div
                       key={rowIdx}
-                      className="rounded-lg bg-[#111114] border border-white/[0.07] p-2.5 space-y-2"
+                      className="rounded-xl bg-[#222834] border border-slate-200/[0.12] p-3 space-y-2"
                     >
-                      <div className="flex items-center justify-between text-[11px] text-zinc-500">
+                      <div className="flex items-center justify-between text-xs text-slate-300">
                         <span className="font-mono">Row {rowIdx + 1}</span>
                         {row.length < 4 && (
                           <button
                             type="button"
                             onClick={() => addButtonToRow(rowIdx)}
-                            className="text-zinc-300 hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                            className="text-slate-200 hover:text-white inline-flex items-center gap-1 cursor-pointer"
                           >
-                            <Plus className="w-3 h-3" />
+                            <Plus className="w-3.5 h-3.5" />
                             <span>{t.broadcast.addButton}</span>
                           </button>
                         )}
@@ -416,7 +416,7 @@ export function BroadcastView({
                           className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center"
                         >
                           <input
-                            className={`${INPUT_CLS} sm:col-span-3 !min-h-[36px] text-xs`}
+                            className={`${INPUT_CLS} sm:col-span-3 !min-h-[38px] text-sm`}
                             placeholder={t.broadcast.btnTextPh}
                             value={btn.text}
                             onChange={(e) =>
@@ -424,7 +424,7 @@ export function BroadcastView({
                             }
                           />
                           <select
-                            className={`${INPUT_CLS} sm:col-span-2 !min-h-[36px] text-xs !px-2`}
+                            className={`${INPUT_CLS} sm:col-span-2 !min-h-[38px] text-sm !px-2`}
                             value={btn.type}
                             onChange={(e) =>
                               updateButton(rowIdx, btnIdx, { type: e.target.value })
@@ -435,7 +435,7 @@ export function BroadcastView({
                           </select>
                           <input
                             dir="ltr"
-                            className={`${INPUT_CLS} sm:col-span-4 !min-h-[36px] text-xs font-mono`}
+                            className={`${INPUT_CLS} sm:col-span-4 !min-h-[38px] text-sm font-mono`}
                             placeholder={
                               btn.type === 'copy_text'
                                 ? t.broadcast.btnCopyPh
@@ -447,7 +447,7 @@ export function BroadcastView({
                             }
                           />
                           <select
-                            className={`${INPUT_CLS} sm:col-span-2 !min-h-[36px] text-xs !px-2`}
+                            className={`${INPUT_CLS} sm:col-span-2 !min-h-[38px] text-sm !px-2`}
                             value={btn.style || ''}
                             onChange={(e) =>
                               updateButton(rowIdx, btnIdx, { style: e.target.value })
@@ -462,9 +462,9 @@ export function BroadcastView({
                             type="button"
                             aria-label={t.bots.delete}
                             onClick={() => removeButton(rowIdx, btnIdx)}
-                            className="sm:col-span-1 h-9 rounded-lg bg-red-500/12 hover:bg-red-500/20 border border-red-500/25 text-red-400 flex items-center justify-center cursor-pointer"
+                            className="sm:col-span-1 h-10 rounded-xl bg-red-500/18 hover:bg-red-500/28 border border-red-400/35 text-red-200 flex items-center justify-center cursor-pointer"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <Trash2 className="w-4 h-4" />
                           </button>
                         </div>
                       ))}
@@ -475,7 +475,7 @@ export function BroadcastView({
             </div>
 
             {/* Delivery Options */}
-            <div className="rounded-lg bg-[#0a0a0d] border border-white/[0.07] px-3.5 divide-y divide-white/[0.06]">
+            <div className="rounded-xl bg-[#1a1f29] border border-slate-200/[0.12] px-4 divide-y divide-slate-200/[0.1]">
               {!isCopyMode && (
                 <ToggleSwitch
                   label={t.broadcast.optDisablePreview}
@@ -538,19 +538,19 @@ export function BroadcastView({
             <button
               type="button"
               onClick={onToggleLive}
-              className={`min-h-[32px] px-2.5 rounded-lg text-[11px] font-medium border inline-flex items-center gap-1.5 cursor-pointer ${
+              className={`min-h-[36px] px-3 py-1 rounded-xl text-xs font-medium border inline-flex items-center gap-1.5 cursor-pointer ${
                 liveRefresh
-                  ? 'bg-emerald-500/12 border-emerald-500/30 text-emerald-300'
-                  : 'bg-[#0a0a0d] border-white/[0.09] text-zinc-400'
+                  ? 'bg-emerald-500/18 border-emerald-400/35 text-emerald-200'
+                  : 'bg-[#1a1f29] border-slate-200/[0.15] text-slate-300'
               }`}
             >
               <span
-                className={`w-1.5 h-1.5 rounded-full ${
+                className={`w-2 h-2 rounded-full ${
                   liveRefresh && hasActiveJobs
                     ? 'bg-emerald-400 animate-pulse'
                     : liveRefresh
                       ? 'bg-emerald-400'
-                      : 'bg-zinc-600'
+                      : 'bg-slate-400'
                 }`}
               />
               <span>{liveRefresh ? t.broadcast.liveOn : t.broadcast.liveOff}</span>
@@ -598,18 +598,18 @@ export function BroadcastView({
                 return (
                   <div
                     key={job.id}
-                    className="rounded-lg bg-[#0a0a0d] border border-white/[0.08] p-3.5 space-y-3"
+                    className="rounded-xl bg-[#1a1f29] border border-slate-200/[0.12] p-4 space-y-3"
                   >
                     {/* Header */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                       <div className="flex items-center gap-2 min-w-0">
-                        <span className="font-semibold text-zinc-100 font-mono tabular-nums">
+                        <span className="font-semibold text-slate-50 font-mono tabular-nums">
                           #{job.id}
                         </span>
                         <StatusBadge tone="zinc">
                           {job.mode === 'copy' ? 'COPY' : 'TEXT'}
                         </StatusBadge>
-                        <span className="text-zinc-400 truncate">
+                        <span className="text-slate-300 truncate">
                           {job.targetType}
                           {job.targetBotId ? ` (${job.targetBotId})` : ''}
                         </span>
@@ -620,7 +620,7 @@ export function BroadcastView({
                     </div>
 
                     {/* Preview Line */}
-                    <div className="text-xs text-zinc-400 line-clamp-2 leading-relaxed">
+                    <div className="text-sm text-slate-300 line-clamp-2 leading-relaxed">
                       {job.mode === 'copy'
                         ? `copyMessage: chat ${job.sourceChatId} / msg #${job.sourceMessageId}${
                             job.text ? ` — ${job.text}` : ''
@@ -629,52 +629,52 @@ export function BroadcastView({
                     </div>
 
                     {/* Filter & Option Tags */}
-                    <div className="flex flex-wrap gap-1.5 text-[10px] font-mono text-zinc-400">
+                    <div className="flex flex-wrap gap-1.5 text-xs font-mono text-slate-300">
                       {(jobFilters.chatTypes || ['private']).map((ct) => (
                         <span
                           key={ct}
-                          className="px-1.5 py-0.5 rounded bg-white/[0.05] border border-white/[0.06]"
+                          className="px-2 py-0.5 rounded-md bg-slate-200/[0.08] border border-slate-200/[0.12]"
                         >
                           {ct}
                         </span>
                       ))}
                       {jobFilters.language && jobFilters.language !== 'all' && (
-                        <span className="px-1.5 py-0.5 rounded bg-white/[0.05] border border-white/[0.06]">
+                        <span className="px-2 py-0.5 rounded-md bg-slate-200/[0.08] border border-slate-200/[0.12]">
                           lang:{jobFilters.language}
                         </span>
                       )}
                       {(jobFilters.excludeChatIds || []).length > 0 && (
-                        <span className="px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20">
+                        <span className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-200 border border-amber-400/30">
                           ignore:{jobFilters.excludeChatIds.length}
                         </span>
                       )}
                       {btnCount > 0 && (
-                        <span className="px-1.5 py-0.5 rounded bg-white/[0.05] border border-white/[0.06]">
+                        <span className="px-2 py-0.5 rounded-md bg-slate-200/[0.08] border border-slate-200/[0.12]">
                           buttons:{btnCount}
                         </span>
                       )}
                     </div>
 
                     {/* Progress Bar */}
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-zinc-400">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-xs font-mono tabular-nums text-slate-300">
                         <span>
                           {processed} / {job.totalRecipients || 0} ({pct}%)
                         </span>
                         {rate && (
-                          <span className="text-zinc-500">
+                          <span className="text-slate-400">
                             {rate} {t.broadcast.speed}
                           </span>
                         )}
                       </div>
-                      <div className="h-1.5 w-full rounded-full bg-white/[0.06] overflow-hidden">
+                      <div className="h-2 w-full rounded-full bg-slate-200/[0.1] overflow-hidden">
                         <div
                           className={`h-full transition-all duration-300 ${
                             job.status === 'done'
                               ? 'bg-emerald-400'
                               : job.status === 'cancelled' || job.status === 'failed'
                                 ? 'bg-red-400'
-                                : 'bg-zinc-200'
+                                : 'bg-sky-300'
                           }`}
                           style={{ width: `${pct}%` }}
                         />
@@ -682,37 +682,37 @@ export function BroadcastView({
                     </div>
 
                     {/* Counters */}
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono tabular-nums">
-                      <span className="text-emerald-400">
+                    <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-xs font-mono tabular-nums">
+                      <span className="text-emerald-300">
                         {t.broadcast.sent}: {sent}
                       </span>
-                      <span className="text-zinc-400">
+                      <span className="text-slate-300">
                         {t.broadcast.skipped}: {skipped}
                       </span>
-                      <span className="text-amber-300">
+                      <span className="text-amber-200">
                         {t.broadcast.blocked}: {blocked}
                       </span>
-                      <span className="text-red-400">
+                      <span className="text-red-300">
                         {t.broadcast.failed}: {failed}
                       </span>
                     </div>
 
                     {/* Last Error Callout */}
                     {job.lastError && (
-                      <div className="rounded-md bg-red-500/10 border border-red-500/20 px-2.5 py-1.5 text-[11px] text-red-300 flex items-start gap-1.5">
-                        <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <div className="rounded-lg bg-red-500/15 border border-red-400/30 px-3 py-2 text-xs text-red-200 flex items-start gap-2">
+                        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                         <span className="break-all">{job.lastError}</span>
                       </div>
                     )}
 
                     {/* Lifecycle Action Buttons */}
                     {canSend && (
-                    <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1 border-t border-white/[0.06]">
+                    <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-200/[0.1]">
                       {isRunning && (
                         <button
                           type="button"
                           onClick={() => onPauseBroadcast(job.id)}
-                          className="h-8 px-2.5 rounded-lg bg-amber-500/12 hover:bg-amber-500/20 border border-amber-500/25 text-amber-300 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                          className="min-h-[36px] px-3 py-1 rounded-xl bg-amber-500/18 hover:bg-amber-500/28 border border-amber-400/35 text-amber-200 text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer"
                         >
                           <Pause className="w-3.5 h-3.5" />
                           <span>{t.broadcast.pause}</span>
@@ -722,7 +722,7 @@ export function BroadcastView({
                         <button
                           type="button"
                           onClick={() => onResumeBroadcast(job.id)}
-                          className="h-8 px-2.5 rounded-lg bg-emerald-500/12 hover:bg-emerald-500/20 border border-emerald-500/25 text-emerald-300 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                          className="min-h-[36px] px-3 py-1 rounded-xl bg-emerald-500/18 hover:bg-emerald-500/28 border border-emerald-400/35 text-emerald-200 text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer"
                         >
                           <Play className="w-3.5 h-3.5" />
                           <span>{t.broadcast.resume}</span>
@@ -732,16 +732,16 @@ export function BroadcastView({
                         <button
                           type="button"
                           onClick={() => setConfirmAction({ type: 'cancel', job })}
-                          className="h-8 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.09] text-zinc-200 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                          className="min-h-[36px] px-3 py-1 rounded-xl bg-slate-200/[0.1] hover:bg-slate-200/[0.18] border border-slate-200/[0.15] text-slate-100 text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer"
                         >
-                          <Square className="w-3 h-3" />
+                          <Square className="w-3.5 h-3.5" />
                           <span>{t.broadcast.cancel}</span>
                         </button>
                       )}
                       <button
                         type="button"
                         onClick={() => setConfirmAction({ type: 'delete', job })}
-                        className="h-8 px-2.5 rounded-lg bg-red-500/12 hover:bg-red-500/20 border border-red-500/25 text-red-400 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                        className="min-h-[36px] px-3 py-1 rounded-xl bg-red-500/18 hover:bg-red-500/28 border border-red-400/35 text-red-200 text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                         <span>{t.broadcast.delete}</span>

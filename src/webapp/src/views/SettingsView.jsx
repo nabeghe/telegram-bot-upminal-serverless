@@ -34,7 +34,7 @@ export function SettingsView({
           {/* Left/Primary Column: Toggles + Custom Prompts */}
           <div className="lg:col-span-5 space-y-5">
             <Panel title={t.settings.switchesTitle}>
-              <div className="divide-y divide-white/[0.06]">
+              <div className="divide-y divide-slate-200/[0.1]">
                 <ToggleSwitch
                   label={t.settings.maintenance}
                   checked={Boolean(settings.maintenanceMode)}
@@ -54,8 +54,8 @@ export function SettingsView({
             </Panel>
 
             <Panel title={t.settings.healthCheckTitle} subtitle={t.settings.healthCheckSubtitle}>
-              <div className="space-y-3">
-                <div className="divide-y divide-white/[0.06]">
+              <div className="space-y-3.5">
+                <div className="divide-y divide-slate-200/[0.1]">
                   <ToggleSwitch
                     label={t.settings.healthCheckEnabled}
                     checked={Boolean(settings.botHealthCheckEnabled)}
@@ -68,7 +68,7 @@ export function SettingsView({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-zinc-400 mb-1.5">
+                  <label className="block text-sm text-slate-200 mb-1.5">
                     {t.settings.healthCheckIntervalHours}
                   </label>
                   <input
@@ -84,7 +84,7 @@ export function SettingsView({
                       })
                     }
                   />
-                  <div className="flex flex-wrap gap-1.5 mt-2">
+                  <div className="flex flex-wrap gap-2 mt-2.5">
                     {[
                       [24, t.settings.presetDaily],
                       [72, t.settings.preset3Days],
@@ -97,10 +97,10 @@ export function SettingsView({
                         onClick={() =>
                           setSettings({ ...settings, botHealthCheckIntervalHours: hrs })
                         }
-                        className={`px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer ${
+                        className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
                           Number(settings.botHealthCheckIntervalHours) === hrs
-                            ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
-                            : 'bg-white/[0.04] border-white/[0.08] text-zinc-400 hover:text-zinc-200'
+                            ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200'
+                            : 'bg-slate-200/[0.08] border-slate-200/[0.14] text-slate-300 hover:text-white'
                         }`}
                       >
                         {label}
@@ -112,14 +112,14 @@ export function SettingsView({
             </Panel>
 
             <Panel title={t.settings.supportTitle} subtitle={t.settings.supportSubtitle}>
-              <div className="space-y-3">
+              <div className="space-y-3.5">
                 <ToggleSwitch
                   label={t.settings.supportEnabled}
                   checked={Boolean(settings.supportEnabled)}
                   onChange={(v) => setSettings({ ...settings, supportEnabled: v })}
                 />
                 <div>
-                  <label className="block text-xs text-zinc-400 mb-1.5">
+                  <label className="block text-sm text-slate-200 mb-1.5">
                     {t.settings.supportHandle}
                   </label>
                   <input
@@ -130,9 +130,9 @@ export function SettingsView({
                     onChange={(e) => setSettings({ ...settings, supportHandle: e.target.value })}
                   />
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs text-zinc-400 mb-1.5">
+                    <label className="block text-sm text-slate-200 mb-1.5">
                       {t.settings.supportBtnFa}
                     </label>
                     <input
@@ -145,7 +145,7 @@ export function SettingsView({
                     />
                   </div>
                   <div>
-                    <label className="block text-xs text-zinc-400 mb-1.5">
+                    <label className="block text-sm text-slate-200 mb-1.5">
                       {t.settings.supportBtnEn}
                     </label>
                     <input
@@ -160,7 +160,7 @@ export function SettingsView({
                   </div>
                 </div>
                 <div>
-                  <label className="block text-xs text-zinc-400 mb-1.5">
+                  <label className="block text-sm text-slate-200 mb-1.5">
                     {t.settings.supportMsgFa}
                   </label>
                   <textarea
@@ -171,7 +171,7 @@ export function SettingsView({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-zinc-400 mb-1.5">
+                  <label className="block text-sm text-slate-200 mb-1.5">
                     {t.settings.supportMsgEn}
                   </label>
                   <textarea
@@ -186,9 +186,9 @@ export function SettingsView({
             </Panel>
 
             <Panel title={t.settings.promptsTitle}>
-              <div className="space-y-3">
+              <div className="space-y-3.5">
                 <div>
-                  <label className="block text-xs text-zinc-400 mb-1.5">
+                  <label className="block text-sm text-slate-200 mb-1.5">
                     {t.settings.sponsorMsgFa}
                   </label>
                   <textarea
@@ -199,7 +199,7 @@ export function SettingsView({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-zinc-400 mb-1.5">
+                  <label className="block text-sm text-slate-200 mb-1.5">
                     {t.settings.sponsorMsgEn}
                   </label>
                   <textarea
@@ -217,10 +217,10 @@ export function SettingsView({
           {/* Right/Secondary Column: Numeric Limits & Stars */}
           <div className="lg:col-span-7">
             <Panel title={t.settings.limitsTitle}>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {numericFields.map(([key, label, minVal]) => (
                   <div key={key}>
-                    <label className="block text-xs text-zinc-400 mb-1.5">{label}</label>
+                    <label className="block text-sm text-slate-200 mb-1.5">{label}</label>
                     <input
                       type="number"
                       min={minVal}
@@ -231,7 +231,7 @@ export function SettingsView({
                   </div>
                 ))}
               </div>
-              <div className="pt-4 mt-4 border-t border-white/[0.07] flex justify-end">
+              <div className="pt-4 mt-4 border-t border-slate-200/[0.12] flex justify-end">
                 <button type="submit" className={`w-full sm:w-auto sm:min-w-[180px] ${BTN_PRIMARY}`}>
                   {t.settings.save}
                 </button>
@@ -243,12 +243,12 @@ export function SettingsView({
 
       {/* Root-SuperAdmin-Only 3-Step Factory Reset Danger Zone */}
       {admin?.isRootSuperAdmin && (
-        <section className="rounded-xl bg-red-950/20 border border-red-500/25 p-4 sm:p-5 space-y-3.5">
-          <div className="flex items-center gap-2 text-red-400 font-semibold text-sm">
-            <AlertTriangle className="w-4 h-4 shrink-0" />
+        <section className="rounded-2xl bg-red-950/35 border border-red-400/35 p-5 space-y-4">
+          <div className="flex items-center gap-2 text-red-300 font-semibold text-base">
+            <AlertTriangle className="w-5 h-5 shrink-0" />
             <span>{t.settings.dangerZone}</span>
           </div>
-          <p className="text-xs text-red-200/75 leading-relaxed max-w-3xl">
+          <p className="text-sm text-red-100/85 leading-relaxed max-w-3xl">
             {t.settings.dangerDesc}
           </p>
 
@@ -263,22 +263,22 @@ export function SettingsView({
           )}
 
           {resetStep === 1 && (
-            <div className="space-y-3 rounded-lg bg-[#09090b]/85 p-3.5 border border-red-500/30 max-w-xl">
-              <div className="text-xs text-red-300 font-medium leading-relaxed">
+            <div className="space-y-3 rounded-xl bg-[#1a1f29] p-4 border border-red-400/35 max-w-xl">
+              <div className="text-sm text-red-200 font-medium leading-relaxed">
                 {t.settings.step1Warn}
               </div>
-              <div className="flex gap-2">
+              <div className="flex gap-2.5">
                 <button
                   type="button"
                   onClick={() => setResetStep(2)}
-                  className="flex-1 min-h-[40px] rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-semibold cursor-pointer"
+                  className="flex-1 min-h-[42px] rounded-xl bg-red-600 hover:bg-red-500 text-white text-sm font-semibold cursor-pointer"
                 >
                   {t.settings.continueBtn}
                 </button>
                 <button
                   type="button"
                   onClick={() => setResetStep(0)}
-                  className="min-h-[40px] px-4 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-zinc-300 text-xs cursor-pointer"
+                  className="min-h-[42px] px-4 rounded-xl bg-slate-200/[0.1] hover:bg-slate-200/[0.18] text-slate-100 text-sm cursor-pointer"
                 >
                   {t.settings.cancelBtn}
                 </button>
@@ -287,28 +287,28 @@ export function SettingsView({
           )}
 
           {resetStep === 2 && (
-            <div className="space-y-2.5 rounded-lg bg-[#09090b]/85 p-3.5 border border-red-500/30 max-w-xl">
+            <div className="space-y-3 rounded-xl bg-[#1a1f29] p-4 border border-red-400/35 max-w-xl">
               <input
-                className={`${INPUT_CLS} font-mono border-red-500/30`}
+                className={`${INPUT_CLS} font-mono border-red-400/35`}
                 placeholder={t.settings.phrasePh}
                 value={resetForm.confirmPhrase}
                 onChange={(e) => setResetForm({ ...resetForm, confirmPhrase: e.target.value })}
               />
               <input
                 type="password"
-                className={`${INPUT_CLS} font-mono border-red-500/30`}
+                className={`${INPUT_CLS} font-mono border-red-400/35`}
                 placeholder={t.settings.passPh}
                 value={resetForm.password}
                 onChange={(e) => setResetForm({ ...resetForm, password: e.target.value })}
               />
-              <div className="flex gap-2">
+              <div className="flex gap-2.5">
                 <button
                   type="button"
                   disabled={
                     resetForm.confirmPhrase.trim().toUpperCase() !== 'RESET' || !resetForm.password
                   }
                   onClick={() => setResetStep(3)}
-                  className="flex-1 min-h-[40px] rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-35 text-white text-xs font-semibold cursor-pointer disabled:cursor-not-allowed"
+                  className="flex-1 min-h-[42px] rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-35 text-white text-sm font-semibold cursor-pointer disabled:cursor-not-allowed"
                 >
                   {t.settings.step2Btn}
                 </button>
@@ -318,7 +318,7 @@ export function SettingsView({
                     setResetStep(0);
                     setResetForm({ confirmPhrase: '', password: '' });
                   }}
-                  className="min-h-[40px] px-4 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-zinc-300 text-xs cursor-pointer"
+                  className="min-h-[42px] px-4 rounded-xl bg-slate-200/[0.1] hover:bg-slate-200/[0.18] text-slate-100 text-sm cursor-pointer"
                 >
                   {t.settings.cancelBtn}
                 </button>
@@ -327,15 +327,15 @@ export function SettingsView({
           )}
 
           {resetStep === 3 && (
-            <div className="space-y-3 rounded-lg bg-red-950/60 p-3.5 border border-red-500 max-w-xl">
-              <div className="text-xs text-red-200 font-semibold leading-relaxed">
+            <div className="space-y-3 rounded-xl bg-red-950/70 p-4 border border-red-400 max-w-xl">
+              <div className="text-sm text-red-100 font-semibold leading-relaxed">
                 {t.settings.step3Warn}
               </div>
-              <div className="flex gap-2">
+              <div className="flex gap-2.5">
                 <button
                   type="button"
                   onClick={onFactoryReset}
-                  className="flex-1 min-h-[42px] rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-bold cursor-pointer"
+                  className="flex-1 min-h-[44px] rounded-xl bg-red-600 hover:bg-red-500 text-white text-sm font-bold cursor-pointer"
                 >
                   {t.settings.executeReset}
                 </button>
@@ -345,7 +345,7 @@ export function SettingsView({
                     setResetStep(0);
                     setResetForm({ confirmPhrase: '', password: '' });
                   }}
-                  className="min-h-[42px] px-4 rounded-lg bg-white/[0.08] hover:bg-white/[0.12] text-zinc-200 text-xs cursor-pointer"
+                  className="min-h-[44px] px-4 rounded-xl bg-slate-200/[0.12] hover:bg-slate-200/[0.2] text-slate-100 text-sm cursor-pointer"
                 >
                   {t.settings.cancelBtn}
                 </button>

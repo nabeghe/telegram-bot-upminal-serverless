@@ -62,7 +62,7 @@ export function SponsorView({
               <button
                 type="button"
                 onClick={onClearGlobalCache}
-                className="h-8 px-2.5 rounded-lg bg-amber-500/12 hover:bg-amber-500/20 border border-amber-500/25 text-amber-300 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[36px] px-3 py-1 rounded-xl bg-amber-500/18 hover:bg-amber-500/28 border border-amber-400/35 text-amber-200 text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Eraser className="w-3.5 h-3.5" />
                 <span>{t.monitor.clearGlobalCache}</span>
@@ -152,7 +152,7 @@ export function SponsorView({
                 <button
                   type="button"
                   onClick={onCancelEditSponsor}
-                  className="h-10 px-3.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.1] text-zinc-300 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                  className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-200/[0.1] hover:bg-slate-200/[0.18] border border-slate-200/[0.16] text-slate-100 text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0"
                 >
                   <X className="w-4 h-4" />
                   <span>{t.sponsor.cancelEdit}</span>
@@ -176,26 +176,26 @@ export function SponsorView({
                 return (
                   <div
                     key={ch.id}
-                    className={`rounded-lg border p-3.5 flex items-center justify-between gap-3 transition-colors ${
+                    className={`rounded-xl border p-4 flex items-center justify-between gap-3 transition-colors ${
                       isSelected
-                        ? 'bg-indigo-500/[0.07] border-indigo-500/45'
-                        : 'bg-[#0a0a0d] border-white/[0.07]'
+                        ? 'bg-sky-500/[0.12] border-sky-400/50'
+                        : 'bg-[#1a1f29] border-slate-200/[0.12]'
                     }`}
                   >
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="text-[11px] font-mono text-zinc-500 shrink-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-mono text-slate-400 shrink-0">
                           #{idx + 1}
                         </span>
-                        <span className="font-semibold text-sm text-zinc-100 truncate">
+                        <span className="font-semibold text-[15px] text-slate-50 truncate">
                           {ch.title}
                         </span>
                         <StatusBadge tone={ch.isActive ? 'emerald' : 'zinc'} dot>
                           {ch.checkMode}
                         </StatusBadge>
                       </div>
-                      <div className="text-xs text-zinc-500 truncate mt-0.5">{ch.inviteLink}</div>
-                      <div className="text-[11px] text-zinc-400 mt-2 flex flex-wrap items-center gap-2 tabular-nums">
+                      <div className="text-sm text-slate-300 truncate mt-1">{ch.inviteLink}</div>
+                      <div className="text-xs text-slate-300 mt-2.5 flex flex-wrap items-center gap-2 tabular-nums">
                         <StatusBadge tone="zinc">
                           {ch.applyOn === 'all'
                             ? t.sponsor.applyAll
@@ -207,7 +207,7 @@ export function SponsorView({
                                   ? t.sponsor.applyRelay
                                   : t.sponsor.applyBoth}
                         </StatusBadge>
-                        {ch.chatId && <span className="font-mono text-zinc-400">ID: {ch.chatId}</span>}
+                        {ch.chatId && <span className="font-mono text-slate-300">ID: {ch.chatId}</span>}
                         <span>
                           {t.sponsor.impressions}: {ch.currentImpressions || 0}
                         </span>
@@ -227,9 +227,9 @@ export function SponsorView({
                             aria-label={t.sponsor.moveUp}
                             disabled={idx === 0 || reordering}
                             onClick={() => handleMove(ch.id, 'up')}
-                            className="w-8 h-8 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-zinc-300 flex items-center justify-center cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                            className="w-9 h-9 rounded-xl bg-slate-200/[0.08] hover:bg-slate-200/[0.16] border border-slate-200/[0.14] text-slate-200 flex items-center justify-center cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
                           >
-                            <ArrowUp className="w-3.5 h-3.5" />
+                            <ArrowUp className="w-4 h-4" />
                           </button>
                           <button
                             type="button"
@@ -237,9 +237,9 @@ export function SponsorView({
                             aria-label={t.sponsor.moveDown}
                             disabled={idx === sponsors.length - 1 || reordering}
                             onClick={() => handleMove(ch.id, 'down')}
-                            className="w-8 h-8 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-zinc-300 flex items-center justify-center cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                            className="w-9 h-9 rounded-xl bg-slate-200/[0.08] hover:bg-slate-200/[0.16] border border-slate-200/[0.14] text-slate-200 flex items-center justify-center cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
                           >
-                            <ArrowDown className="w-3.5 h-3.5" />
+                            <ArrowDown className="w-4 h-4" />
                           </button>
                         </>
                       )}
@@ -248,22 +248,22 @@ export function SponsorView({
                         title={t.sponsor.edit}
                         aria-label={t.sponsor.edit}
                         onClick={() => handleStartEdit(ch)}
-                        className={`w-8 h-8 rounded-lg border flex items-center justify-center cursor-pointer ${
+                        className={`w-9 h-9 rounded-xl border flex items-center justify-center cursor-pointer ${
                           isSelected
-                            ? 'bg-indigo-500/20 border-indigo-400/50 text-indigo-300'
-                            : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.08] text-zinc-300'
+                            ? 'bg-sky-500/25 border-sky-400/55 text-sky-200'
+                            : 'bg-slate-200/[0.08] hover:bg-slate-200/[0.16] border-slate-200/[0.14] text-slate-200'
                         }`}
                       >
-                        <Pencil className="w-3.5 h-3.5" />
+                        <Pencil className="w-4 h-4" />
                       </button>
                       <button
                         type="button"
                         aria-label={ch.isActive ? t.bots.suspend : t.bots.unsuspend}
                         onClick={() => onToggleSponsor(ch)}
-                        className={`w-8 h-8 rounded-lg border flex items-center justify-center cursor-pointer ${
+                        className={`w-9 h-9 rounded-xl border flex items-center justify-center cursor-pointer ${
                           ch.isActive
-                            ? 'bg-emerald-500/12 border-emerald-500/25 text-emerald-400'
-                            : 'bg-white/[0.04] border-white/[0.08] text-zinc-400'
+                            ? 'bg-emerald-500/18 border-emerald-400/35 text-emerald-300'
+                            : 'bg-slate-200/[0.08] border-slate-200/[0.14] text-slate-300'
                         }`}
                       >
                         {ch.isActive ? (
@@ -276,9 +276,9 @@ export function SponsorView({
                         type="button"
                         aria-label={t.bots.delete}
                         onClick={() => setConfirmChannel(ch)}
-                        className="w-8 h-8 rounded-lg bg-red-500/12 hover:bg-red-500/20 border border-red-500/25 text-red-400 flex items-center justify-center cursor-pointer"
+                        className="w-9 h-9 rounded-xl bg-red-500/18 hover:bg-red-500/28 border border-red-400/35 text-red-200 flex items-center justify-center cursor-pointer"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
                     )}
@@ -297,8 +297,8 @@ export function SponsorView({
         details={
           confirmChannel && (
             <>
-              <div className="font-semibold text-zinc-100">{confirmChannel.title}</div>
-              <div className="text-zinc-400 truncate">{confirmChannel.inviteLink}</div>
+              <div className="font-semibold text-slate-50">{confirmChannel.title}</div>
+              <div className="text-slate-300 truncate">{confirmChannel.inviteLink}</div>
             </>
           )
         }

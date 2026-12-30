@@ -32,20 +32,20 @@ export function MonitorView({
       {/* Top Control Strip */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-sm font-semibold text-zinc-100">{t.monitor.title}</h2>
+          <h2 className="text-base font-semibold text-slate-50">{t.monitor.title}</h2>
         </div>
         <button
           type="button"
           onClick={onToggleLive}
-          className={`min-h-[36px] px-3 rounded-lg text-xs font-medium border flex items-center gap-2 transition-colors cursor-pointer ${
+          className={`min-h-[40px] px-3.5 py-1.5 rounded-xl text-sm font-medium border flex items-center gap-2 transition-colors cursor-pointer ${
             liveRefresh
-              ? 'bg-emerald-500/12 border-emerald-500/30 text-emerald-300'
-              : 'bg-[#111114] border-white/[0.09] text-zinc-400 hover:text-zinc-200'
+              ? 'bg-emerald-500/18 border-emerald-400/35 text-emerald-200'
+              : 'bg-[#222834] border-slate-200/[0.15] text-slate-300 hover:text-white'
           }`}
         >
           <span
             className={`w-2 h-2 rounded-full ${
-              liveRefresh ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-600'
+              liveRefresh ? 'bg-emerald-400 animate-pulse' : 'bg-slate-400'
             }`}
           />
           <span>{liveRefresh ? t.monitor.liveOn : t.monitor.liveOff}</span>
@@ -146,7 +146,7 @@ export function MonitorView({
                       type="button"
                       disabled={Boolean(busyKey)}
                       onClick={() => runAction('cache_all', () => onClearCache('all'))}
-                      className="min-h-[40px] px-3.5 rounded-lg bg-amber-500/12 hover:bg-amber-500/20 border border-amber-500/25 text-amber-300 text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
+                      className="min-h-[42px] px-4 py-2 rounded-xl bg-amber-500/18 hover:bg-amber-500/28 border border-amber-400/35 text-amber-200 text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
                     >
                       <Eraser className="w-4 h-4" />
                       <span>{t.monitor.clearAllCache}</span>
@@ -180,18 +180,18 @@ export function MonitorView({
             ) : (
               <>
                 {/* Desktop Table */}
-                <div className="hidden md:block overflow-x-auto -mx-4">
-                  <table className="w-full text-xs text-start border-collapse">
+                <div className="hidden md:block overflow-x-auto -mx-4 sm:-mx-5">
+                  <table className="w-full text-sm text-start border-collapse">
                     <thead>
-                      <tr className="border-b border-white/[0.07] text-zinc-500 bg-[#0a0a0d]">
-                        <th className="py-2.5 px-4 font-medium text-start">{t.monitor.colId}</th>
-                        <th className="py-2.5 px-4 font-medium text-start">{t.monitor.colBot}</th>
-                        <th className="py-2.5 px-4 font-medium text-start">{t.monitor.colMessage}</th>
-                        <th className="py-2.5 px-4 font-medium text-start">{t.monitor.colRemain}</th>
-                        <th className="py-2.5 px-4 font-medium text-end">{t.monitor.colStatus}</th>
+                      <tr className="border-b border-slate-200/[0.12] text-slate-300 bg-[#1a1f29]">
+                        <th className="py-3 px-4 font-semibold text-start">{t.monitor.colId}</th>
+                        <th className="py-3 px-4 font-semibold text-start">{t.monitor.colBot}</th>
+                        <th className="py-3 px-4 font-semibold text-start">{t.monitor.colMessage}</th>
+                        <th className="py-3 px-4 font-semibold text-start">{t.monitor.colRemain}</th>
+                        <th className="py-3 px-4 font-semibold text-end">{t.monitor.colStatus}</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-white/[0.06] font-mono tabular-nums">
+                    <tbody className="divide-y divide-slate-200/[0.1] font-mono tabular-nums">
                       {deletions.map((row) => {
                         const remain = Math.max(
                           0,
@@ -204,14 +204,14 @@ export function MonitorView({
                               ? 'red'
                               : 'amber';
                         return (
-                          <tr key={row.id} className="hover:bg-white/[0.02]">
-                            <td className="py-2.5 px-4 text-zinc-300">#{row.id}</td>
-                            <td className="py-2.5 px-4 text-zinc-400">{row.botId}</td>
-                            <td className="py-2.5 px-4 text-zinc-400">{row.messageId}</td>
-                            <td className="py-2.5 px-4 text-amber-300">
+                          <tr key={row.id} className="hover:bg-slate-200/[0.05]">
+                            <td className="py-3 px-4 text-slate-100">#{row.id}</td>
+                            <td className="py-3 px-4 text-slate-300">{row.botId}</td>
+                            <td className="py-3 px-4 text-slate-300">{row.messageId}</td>
+                            <td className="py-3 px-4 text-amber-200">
                               {row.status === 'pending' ? `${remain}s` : '—'}
                             </td>
-                            <td className="py-2.5 px-4 text-end">
+                            <td className="py-3 px-4 text-end">
                               <StatusBadge tone={tone}>{row.status}</StatusBadge>
                             </td>
                           </tr>
@@ -222,7 +222,7 @@ export function MonitorView({
                 </div>
 
                 {/* Mobile List */}
-                <div className="md:hidden space-y-2">
+                <div className="md:hidden space-y-2.5">
                   {deletions.map((row) => {
                     const remain = Math.max(
                       0,
@@ -237,14 +237,14 @@ export function MonitorView({
                     return (
                       <div
                         key={row.id}
-                        className="text-xs bg-[#0a0a0d] border border-white/[0.07] rounded-lg p-3 flex items-center justify-between gap-2"
+                        className="text-sm bg-[#1a1f29] border border-slate-200/[0.12] rounded-xl p-3.5 flex items-center justify-between gap-2"
                       >
-                        <div className="font-mono tabular-nums truncate text-zinc-300">
+                        <div className="font-mono tabular-nums truncate text-slate-100">
                           #{row.id} • bot:{row.botId} • msg:{row.messageId}
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
                           {row.status === 'pending' && (
-                            <span className="text-amber-300 font-mono tabular-nums">{remain}s</span>
+                            <span className="text-amber-200 font-mono tabular-nums">{remain}s</span>
                           )}
                           <StatusBadge tone={tone}>{row.status}</StatusBadge>
                         </div>

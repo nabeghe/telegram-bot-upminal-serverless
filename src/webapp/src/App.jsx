@@ -728,22 +728,22 @@ export default function App() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#09090b] flex flex-col items-center justify-center gap-3 p-6 text-zinc-400">
-        <div className="w-9 h-9 rounded-lg bg-zinc-100 text-zinc-950 flex items-center justify-center animate-pulse">
-          <Shield className="w-4 h-4" />
+      <div className="min-h-screen bg-[#181c24] flex flex-col items-center justify-center gap-3.5 p-6 text-slate-300">
+        <div className="w-11 h-11 rounded-xl bg-slate-100 text-slate-950 flex items-center justify-center animate-pulse">
+          <Shield className="w-5 h-5" />
         </div>
-        <div className="text-xs font-medium tracking-wide">Loading Upminal Admin...</div>
+        <div className="text-sm font-medium tracking-wide">Loading Upminal Admin...</div>
       </div>
     );
   }
 
   if (error) {
     return (
-      <div className="min-h-screen bg-[#09090b] flex flex-col items-center justify-center p-6 text-center gap-4">
-        <div className="w-11 h-11 rounded-xl bg-red-500/12 border border-red-500/25 flex items-center justify-center text-red-400">
-          <AlertTriangle className="w-5 h-5" />
+      <div className="min-h-screen bg-[#181c24] flex flex-col items-center justify-center p-6 text-center gap-4">
+        <div className="w-12 h-12 rounded-xl bg-red-500/18 border border-red-400/35 flex items-center justify-center text-red-300">
+          <AlertTriangle className="w-6 h-6" />
         </div>
-        <div className="text-red-300 font-medium text-sm max-w-sm leading-relaxed">{error}</div>
+        <div className="text-red-200 font-medium text-base max-w-sm leading-relaxed">{error}</div>
         <button type="button" onClick={loadBootstrap} className={BTN_PRIMARY}>
           Retry
         </button>

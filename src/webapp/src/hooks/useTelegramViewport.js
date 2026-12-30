@@ -55,8 +55,8 @@ export function useTelegramViewport({ tab, onBackHome }) {
     try {
       webApp.ready();
       webApp.expand();
-      webApp.setHeaderColor?.('#09090b');
-      webApp.setBackgroundColor?.('#09090b');
+      webApp.setHeaderColor?.('#181c24');
+      webApp.setBackgroundColor?.('#181c24');
     } catch {
       // Older clients may ignore color methods
     }
