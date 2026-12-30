@@ -11,6 +11,15 @@ export const DEFAULT_PLATFORM_SETTINGS = {
   maxBotsPerUser: Number(process.env.MAX_BOTS_PER_USER || 2), // legacy alias
   extraBotStarPrice: 50, // Telegram Stars (XTR) per additional bot slot; 0 = disabled
   maxTotalBotsPerUser: 10, // hard cap (0 = unlimited with Stars)
+  vipEnabled: false,
+  vipStarPrice: 100, // Telegram Stars (XTR) per VIP period; 0 = disabled
+  vipDurationDays: 30, // days per VIP purchase
+  vipExtraBotSlots: 3, // bonus bot slots while VIP is active
+  vipSkipSponsor: true, // active VIP users bypass Global Sponsor Force-Join
+  alertsEnabled: true,
+  alertPollerStallMinutes: 3,
+  alertDeletionFailThreshold: 10,
+  alertBotRevoked: true,
   maxVaultsPerBot: 5,
   maxForceJoinPerBot: 5,
   maxBatchFiles: 20,
@@ -56,6 +65,15 @@ const SETTINGS_VALIDATORS = {
   maxBotsPerUser: clampInt(0, 100),
   extraBotStarPrice: clampInt(0, 100000),
   maxTotalBotsPerUser: clampInt(0, 1000),
+  vipEnabled: asBool,
+  vipStarPrice: clampInt(0, 100000),
+  vipDurationDays: clampInt(1, 365),
+  vipExtraBotSlots: clampInt(0, 100),
+  vipSkipSponsor: asBool,
+  alertsEnabled: asBool,
+  alertPollerStallMinutes: clampInt(1, 1440),
+  alertDeletionFailThreshold: clampInt(1, 10000),
+  alertBotRevoked: asBool,
   maxVaultsPerBot: clampInt(1, 50),
   maxForceJoinPerBot: clampInt(1, 50),
   maxBatchFiles: clampInt(0, 100),

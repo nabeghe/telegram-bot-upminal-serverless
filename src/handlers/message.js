@@ -92,6 +92,73 @@ export default async function handleMessage(message, ctx) {
       }
       return;
     }
+
+    if (payload.startsWith('vip_sub:')) {
+      const existingPayment = await db
+        .select()
+        .from(starPayments)
+        .where(eq(starPayments.chargeId, chargeId))
+        .get();
+
+      const durationDays = Math.max(1, Number(settings.vipDurationDays || 30));
+      const nowSec = Math.floor(Date.now() / 1000);
+      let nextVipUntil = nowSec + durationDays * 86400;
+
+      if (!existingPayment) {
+        const ins = await db
+          .insert(starPayments)
+          .values({
+            userId,
+            chargeId,
+            amount: Number(sp.total_amount || 0),
+            slotsGranted: 0,
+            payload,
+          })
+          .onConflictDoNothing({ target: starPayments.chargeId })
+          .run();
+
+        if (!ins || ins.rowsAffected === undefined || ins.rowsAffected > 0) {
+          const cur = await db
+            .select({ vipUntil: chats.vipUntil })
+            .from(chats)
+            .where(eq(chats.chatId, chatId))
+            .get();
+          const base = Math.max(nowSec, Number(cur?.vipUntil || 0));
+          nextVipUntil = base + durationDays * 86400;
+          await db
+            .update(chats)
+            .set({ vipUntil: nextVipUntil, updatedAt: new Date() })
+            .where(eq(chats.chatId, chatId))
+            .run();
+        }
+      }
+
+      if (!isBanned) {
+        const quotaAfterPay = await getUserBotQuota(userId, settings);
+        const untilDate = new Date(nextVipUntil * 1000).toISOString().slice(0, 10);
+        const msg = richMessage()
+          .header('👑', i18n.t('manager:vip.paid_title', {}, lang))
+          .quote(
+            i18n.t(
+              'manager:vip.paid_desc',
+              { days: durationDays, until: untilDate, slots: Number(settings.vipExtraBotSlots || 0) },
+              lang,
+            ),
+          )
+          .build();
+        await api.sendMessage({
+          chat_id: chatId,
+          ...msg,
+          reply_markup: buildHomeReplyKeyboard({
+            lang,
+            isAdmin,
+            canCreate: Boolean(settings.allowNewBots && quotaAfterPay.canCreate),
+            settings,
+          }),
+        });
+      }
+      return;
+    }
   }
 
   if (isBanned) {

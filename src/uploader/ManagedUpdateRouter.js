@@ -6,6 +6,7 @@ import {
   botAdmins,
   botFiles,
   botBatches,
+  botFilePurchases,
   botForceJoinChannels,
   botForceJoinMembers,
 } from '../../tgcloud/schema.js';
@@ -177,6 +178,11 @@ export class ManagedUpdateRouter {
       return;
     }
 
+    if (update.pre_checkout_query) {
+      await this._handlePreCheckoutQuery(bot, client, update.pre_checkout_query);
+      return;
+    }
+
     if (update.callback_query) {
       await this._handleCallback(bot, botSettings, platformSettings, client, update.callback_query);
       return;
@@ -185,6 +191,48 @@ export class ManagedUpdateRouter {
     if (update.message) {
       await this._handleMessage(bot, botSettings, platformSettings, client, update.message);
     }
+  }
+
+  async _handlePreCheckoutQuery(bot, client, query) {
+    if (!query?.id) return;
+    const reject = async (msg) => {
+      try {
+        await client.answerPreCheckoutQuery({
+          pre_checkout_query_id: query.id,
+          ok: false,
+          error_message: msg,
+        });
+      } catch {}
+    };
+
+    const payload = String(query.invoice_payload || '');
+    const m = payload.match(/^unlock:(file|batch):(\d+)$/);
+    if (!m || query.currency !== 'XTR') {
+      await reject('Invalid invoice payload.');
+      return;
+    }
+
+    const targetType = m[1];
+    const targetId = Number(m[2]);
+    const tbl = targetType === 'batch' ? botBatches : botFiles;
+    const item = await db
+      .select()
+      .from(tbl)
+      .where(and(eq(tbl.id, targetId), eq(tbl.botId, bot.botId)))
+      .get();
+
+    const price = Math.max(0, Number(item?.starPrice || 0));
+    if (!item || !item.isActive || price <= 0 || Number(query.total_amount) !== price) {
+      await reject('This item is no longer available or price changed.');
+      return;
+    }
+
+    try {
+      await client.answerPreCheckoutQuery({
+        pre_checkout_query_id: query.id,
+        ok: true,
+      });
+    } catch {}
   }
 
   async _upsertBotChat(bot, chat, user, botSettings = {}) {
@@ -266,10 +314,78 @@ export class ManagedUpdateRouter {
     return Boolean(row && row.canUpload);
   }
 
+  async _sendUnlockInvoice({ client, chatId, targetType, targetId, price, title, lang }) {
+    await client.sendInvoice({
+      chat_id: chatId,
+      title: i18n.t('uploader:paid.invoice_title', { title: String(title || '').slice(0, 32) }, lang),
+      description: i18n.t('uploader:paid.invoice_desc', { price }, lang),
+      payload: `unlock:${targetType}:${targetId}`,
+      provider_token: '',
+      currency: 'XTR',
+      prices: [{ label: i18n.t('uploader:paid.invoice_label', {}, lang), amount: price }],
+    });
+  }
+
   async _handleMessage(bot, botSettings, platformSettings, client, message) {
     if (message.chat?.type !== 'private' || !message.from) return;
 
     const userRow = await this._upsertBotChat(bot, message.chat, message.from, botSettings);
+
+    // Handle Telegram Stars payment for Paid File / Batch unlock on this child bot
+    if (message.successful_payment?.currency === 'XTR') {
+      const sp = message.successful_payment;
+      const payload = String(sp.invoice_payload || '');
+      const m = payload.match(/^unlock:(file|batch):(\d+)$/);
+      if (m) {
+        const targetType = m[1];
+        const targetId = Number(m[2]);
+        const chargeId = String(sp.telegram_payment_charge_id || `child_xtr_${Date.now()}`);
+        try {
+          await db
+            .insert(botFilePurchases)
+            .values({
+              botId: bot.botId,
+              targetType,
+              targetId,
+              buyerUserId: Number(message.from.id),
+              starsPaid: Number(sp.total_amount || 0),
+              chargeId,
+            })
+            .onConflictDoNothing({ target: botFilePurchases.chargeId })
+            .run();
+        } catch {}
+
+        const tbl = targetType === 'batch' ? botBatches : botFiles;
+        const item = await db
+          .select()
+          .from(tbl)
+          .where(and(eq(tbl.id, targetId), eq(tbl.botId, bot.botId)))
+          .get();
+
+        if (item?.secret) {
+          if (targetType === 'batch') {
+            await fileDeliveryService.deliverBatch({
+              bot,
+              botSettings,
+              client,
+              chatId: message.chat.id,
+              secret: item.secret,
+              lang: userRow.lang,
+            });
+          } else {
+            await fileDeliveryService.deliver({
+              bot,
+              botSettings,
+              client,
+              chatId: message.chat.id,
+              secret: item.secret,
+              lang: userRow.lang,
+            });
+          }
+        }
+        return;
+      }
+    }
     const lang = userRow.lang;
     const chatId = message.chat.id;
     const userId = message.from.id;
@@ -780,6 +896,37 @@ export class ManagedUpdateRouter {
         return true;
       }
 
+      // Pay-to-Unlock with Telegram Stars (non-admins)
+      if (batch && batch.isActive && Number(batch.starPrice || 0) > 0 && !batchExpired && !batchLimitHit) {
+        const access = await resolveBotAdminAccess(bot, userId);
+        if (!access) {
+          const paid = await db
+            .select({ id: botFilePurchases.id })
+            .from(botFilePurchases)
+            .where(
+              and(
+                eq(botFilePurchases.botId, bot.botId),
+                eq(botFilePurchases.targetType, 'batch'),
+                eq(botFilePurchases.targetId, batch.id),
+                eq(botFilePurchases.buyerUserId, Number(userId)),
+              ),
+            )
+            .get();
+          if (!paid) {
+            await this._sendUnlockInvoice({
+              client,
+              chatId,
+              targetType: 'batch',
+              targetId: batch.id,
+              price: Number(batch.starPrice),
+              title: batch.folder || `#${batch.id}`,
+              lang,
+            });
+            return true;
+          }
+        }
+      }
+
       await db
         .update(botChats)
         .set({ pendingPayload: null, updatedAt: new Date() })
@@ -811,6 +958,37 @@ export class ManagedUpdateRouter {
         ...richMessage().quote(i18n.t('uploader:password_prompt', {}, lang), { raw: true }).build(),
       });
       return true;
+    }
+
+    // Pay-to-Unlock with Telegram Stars (non-admins)
+    if (file && file.isActive && Number(file.starPrice || 0) > 0 && !fileExpired && !fileLimitHit) {
+      const access = await resolveBotAdminAccess(bot, userId);
+      if (!access) {
+        const paid = await db
+          .select({ id: botFilePurchases.id })
+          .from(botFilePurchases)
+          .where(
+            and(
+              eq(botFilePurchases.botId, bot.botId),
+              eq(botFilePurchases.targetType, 'file'),
+              eq(botFilePurchases.targetId, file.id),
+              eq(botFilePurchases.buyerUserId, Number(userId)),
+            ),
+          )
+          .get();
+        if (!paid) {
+          await this._sendUnlockInvoice({
+            client,
+            chatId,
+            targetType: 'file',
+            targetId: file.id,
+            price: Number(file.starPrice),
+            title: file.fileName || `#${file.id}`,
+            lang,
+          });
+          return true;
+        }
+      }
     }
 
     // Clear pending payload & deliver

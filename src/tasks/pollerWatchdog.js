@@ -1,11 +1,19 @@
 import { db, kv, tasks } from 'sdk';
-import { eq, inArray, asc } from 'sdk/db';
-import { managedBots, broadcastJobs, botCleanups } from '../../tgcloud/schema.js';
+import { eq, and, lte, inArray, asc } from 'sdk/db';
+import {
+  managedBots,
+  broadcastJobs,
+  botCleanups,
+  scheduledDeletions,
+} from '../../tgcloud/schema.js';
+import { platformSettingsService } from '../core/settings/PlatformSettings.js';
+import { sendAdminAlert } from '../core/alerts/AdminAlertService.js';
 
 const HEARTBEAT_KEY = 'poller:heartbeat';
 const LOCK_KEY = 'poller:lease';
 const BROADCAST_STALE_SECONDS = 120;
 const MAX_BROADCAST_RECOVERIES_PER_TICK = 5;
+const MAX_SCHEDULED_TRIGGERS_PER_TICK = 2;
 const CLEANUP_STALE_SECONDS = 60;
 const MAX_CLEANUP_RECOVERIES_PER_TICK = 2;
 
@@ -19,25 +27,57 @@ function toUnixSec(val) {
 /**
  * Cron watchdog (`* * * * *`).
  * 1. Ensures the adaptive `pollManagedBots` chain automatically recovers if ever interrupted.
- * 2. Recovers stalled `broadcast_jobs` (`running` or `queued` with stale `updatedAt` and no active KV lock)
- *    since Telegram Serverless tasks run at-most-once with no automatic retries.
+ * 2. Triggers due scheduled `broadcast_jobs` (`status = 'scheduled' AND scheduledAt <= now`).
+ * 3. Recovers stalled `broadcast_jobs` (`running` or `queued` with stale `updatedAt` and no active KV lock).
+ * 4. Recovers stalled `bot_cleanups` cascade purge jobs.
+ * 5. Sends KV-throttled Smart Admin Alerts if poller stalled or deletion failures exceed threshold.
  *
- * Strictly bounded to at most 6 `tasks.enqueue` calls per run (1 poller + 5 broadcasts <= 10 limit).
+ * Strictly bounded to at most 9 `tasks.enqueue` calls per run (1 poller + 2 scheduled + 4 stalled + 2 cleanups <= 10).
  */
 export default async function pollerWatchdog() {
   const activeCount = await db.$count(managedBots, eq(managedBots.status, 'active'));
   const nowSec = Math.floor(Date.now() / 1000);
   let restarted = false;
+  let pollerStaleAgeSec = 0;
 
   if (activeCount > 0) {
     const hb = await kv.get(HEARTBEAT_KEY);
-    const stale = !hb || !hb.at || nowSec - Number(hb.at) > 45;
+    pollerStaleAgeSec = hb?.at ? Math.max(0, nowSec - Number(hb.at)) : 99999;
+    const stale = !hb || !hb.at || pollerStaleAgeSec > 45;
     if (stale) {
       await kv.delete(LOCK_KEY);
       await kv.delete('poller:next_tick').catch(() => {});
       await tasks.enqueue('pollManagedBots', { trigger: 'watchdog' });
       restarted = true;
     }
+  }
+
+  let scheduledTriggered = 0;
+  try {
+    const dueScheduled = await db
+      .select()
+      .from(broadcastJobs)
+      .where(and(eq(broadcastJobs.status, 'scheduled'), lte(broadcastJobs.scheduledAt, nowSec)))
+      .orderBy(asc(broadcastJobs.scheduledAt), asc(broadcastJobs.id))
+      .limit(MAX_SCHEDULED_TRIGGERS_PER_TICK)
+      .all();
+
+    for (const job of dueScheduled) {
+      if (scheduledTriggered >= MAX_SCHEDULED_TRIGGERS_PER_TICK) break;
+      if (job.status !== 'scheduled' || !job.scheduledAt || Number(job.scheduledAt) > nowSec) {
+        continue;
+      }
+      await db
+        .update(broadcastJobs)
+        .set({ status: 'queued', updatedAt: new Date() })
+        .where(and(eq(broadcastJobs.id, job.id), eq(broadcastJobs.status, 'scheduled')))
+        .run();
+
+      await tasks.enqueue('runBroadcast', { jobId: job.id, trigger: 'schedule' });
+      scheduledTriggered++;
+    }
+  } catch (err) {
+    console.warn('Scheduled broadcast trigger failed:', err?.message || err);
   }
 
   let broadcastsRecovered = 0;
@@ -106,10 +146,53 @@ export default async function pollerWatchdog() {
     console.warn('Bot cleanup watchdog check failed:', err?.message || err);
   }
 
+  // Smart Admin Alerts (deduplicated via KV cooldown)
+  try {
+    const settings = await platformSettingsService.getAll();
+    if (settings.alertsEnabled !== false) {
+      const stallSec = Math.max(60, Number(settings.alertPollerStallMinutes || 3) * 60);
+      if (activeCount > 0 && restarted && pollerStaleAgeSec >= stallSec && pollerStaleAgeSec < 99999) {
+        await sendAdminAlert({
+          key: 'poller_stalled',
+          title: 'Poller Watchdog Alert',
+          lines: [
+            `Active managed bots: ${activeCount}`,
+            `Poller heartbeat was stale for ${Math.round(pollerStaleAgeSec / 60)}m`,
+            'Action: Automatically restarted pollManagedBots',
+          ],
+          cooldownSec: 1800,
+          settings,
+        });
+      }
+
+      const failThreshold = Math.max(1, Number(settings.alertDeletionFailThreshold || 10));
+      const failedDeletions = await db.$count(scheduledDeletions, eq(scheduledDeletions.status, 'failed'));
+      if (failedDeletions >= failThreshold) {
+        await sendAdminAlert({
+          key: 'deletions_failed',
+          title: 'Auto-Delete Queue Alert',
+          lines: [
+            `Failed scheduled deletions: ${failedDeletions} (threshold: ${failThreshold})`,
+            'Check Live Monitor in the Admin Mini App.',
+          ],
+          cooldownSec: 3600,
+          settings,
+        });
+      }
+    }
+  } catch {}
+
   try {
     await kv.set(
       'watchdog:heartbeat',
-      { at: nowSec, activeBots: activeCount, restarted, broadcastsRecovered, cleanupsRecovered },
+      {
+        at: nowSec,
+        activeBots: activeCount,
+        restarted,
+        scheduledTriggered,
+        broadcastsRecovered,
+        cleanupsRecovered,
+      },
       { ttl: 600 },
     );
   } catch {}

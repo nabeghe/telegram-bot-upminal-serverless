@@ -672,6 +672,25 @@ export class InBotAdminPanel {
         label: i18n.t('manager:files.label_expires', {}, lang),
         value: this._formatExpiry(item.expiresAt),
       },
+      {
+        icon: '📂',
+        label: i18n.t('uploader:panel.label_folder', {}, lang),
+        value: item.folder || i18n.t('manager:settings.disabled_val', {}, lang),
+      },
+      {
+        icon: '🏷',
+        label: i18n.t('uploader:panel.label_tags', {}, lang),
+        value: Array.isArray(item.tags) && item.tags.length > 0
+          ? item.tags.map((tg) => `#${tg}`).join(' ')
+          : i18n.t('manager:settings.disabled_val', {}, lang),
+      },
+      {
+        icon: '⭐️',
+        label: i18n.t('uploader:panel.label_star_price', {}, lang),
+        value: Number(item.starPrice || 0) > 0
+          ? `${item.starPrice} XTR`
+          : i18n.t('uploader:panel.free_val', {}, lang),
+      },
       { icon: '📡', label: i18n.t('manager:files.label_status', {}, lang), value: i18n.t(`core:status.${item.isActive ? 'enabled' : 'disabled'}`, {}, lang) },
       { icon: '🔗', label: i18n.t('manager:files.label_link', {}, lang), value: link, code: true },
     );
@@ -701,6 +720,10 @@ export class InBotAdminPanel {
       .button(i18n.t('manager:files.btn_edit_max_dl', {}, lang), `${pfx}:ed:maxdl:${item.id}`)
       .button(i18n.t('manager:files.btn_edit_expires', {}, lang), `${pfx}:ed:exp:${item.id}`)
       .row()
+      .button(i18n.t('uploader:panel.btn_edit_folder', {}, lang), `${pfx}:ed:folder:${item.id}`)
+      .button(i18n.t('uploader:panel.btn_edit_tags', {}, lang), `${pfx}:ed:tags:${item.id}`)
+      .row()
+      .button(i18n.t('uploader:panel.btn_edit_price', {}, lang), `${pfx}:ed:price:${item.id}`)
       .button(i18n.t('manager:files.btn_toggle_active', {}, lang), `${pfx}:tog:${item.id}`);
 
     if (hasBotPerm(access, 'delete_files')) {
@@ -1675,6 +1698,9 @@ export class InBotAdminPanel {
           pwd: 'manager:files.ask_password',
           maxdl: 'manager:files.ask_max_dl',
           exp: 'manager:files.ask_expires',
+          folder: 'uploader:panel.ask_folder',
+          tags: 'uploader:panel.ask_tags',
+          price: 'uploader:panel.ask_star_price',
         };
         await this._setPending(bot.botId, chatId, `adm:edit:${isPack ? 'b' : 'f'}:${field}:${itemId}`);
         await this._editOrSend(client, chatId, messageId, {
@@ -2304,25 +2330,13 @@ export class InBotAdminPanel {
       return true;
     }
 
-    // 2. Search by Link / Code
+    // 2. Search by Link / Code / Name / Folder / Tag
     if (pending === 'adm:search') {
       const parsed = extractSecretOrId(text);
-      if (!parsed) {
-        await client.sendMessage({
-          chat_id: chatId,
-          ...richMessage().quote(i18n.t('uploader:panel.search_not_found', {}, lang)).build(),
-          reply_markup: inlineKeyboard()
-            .button(i18n.t('core:nav.cancel', {}, lang), 'adm:home', { style: 'danger' })
-            .row()
-            .buildMarkup(),
-        });
-        return true;
-      }
-
       let foundKind = null;
       let foundId = null;
 
-      if (parsed.type === 'file_secret') {
+      if (parsed?.type === 'file_secret') {
         const f = await db
           .select()
           .from(botFiles)
@@ -2332,7 +2346,7 @@ export class InBotAdminPanel {
           foundKind = 'file';
           foundId = f.id;
         }
-      } else if (parsed.type === 'batch_secret') {
+      } else if (parsed?.type === 'batch_secret') {
         const b = await db
           .select()
           .from(botBatches)
@@ -2342,7 +2356,7 @@ export class InBotAdminPanel {
           foundKind = 'pack';
           foundId = b.id;
         }
-      } else if (parsed.type === 'id') {
+      } else if (parsed?.type === 'id') {
         const f = await db
           .select()
           .from(botFiles)
@@ -2364,20 +2378,75 @@ export class InBotAdminPanel {
         }
       }
 
-      if (!foundId) {
-        await client.sendMessage({
-          chat_id: chatId,
-          ...richMessage().quote(i18n.t('uploader:panel.search_not_found', {}, lang)).build(),
-          reply_markup: inlineKeyboard()
-            .button(i18n.t('core:nav.cancel', {}, lang), 'adm:home', { style: 'danger' })
-            .row()
-            .buildMarkup(),
-        });
+      if (foundId) {
+        await this._setPending(bot.botId, chatId, null);
+        await this._renderItemDetail({ bot, client, chatId, kind: foundKind, itemId: foundId, access, lang });
         return true;
       }
 
-      await this._setPending(bot.botId, chatId, null);
-      await this._renderItemDetail({ bot, client, chatId, kind: foundKind, itemId: foundId, access, lang });
+      // Keyword search across fileName, caption, folder, and tags
+      const needle = String(text || '').trim().replace(/^#/, '').toLowerCase();
+      if (needle.length >= 1) {
+        const [allFiles, allBatches] = await Promise.all([
+          db.select().from(botFiles).where(eq(botFiles.botId, bot.botId)).orderBy(desc(botFiles.id)).limit(200).all(),
+          db.select().from(botBatches).where(eq(botBatches.botId, bot.botId)).orderBy(desc(botBatches.id)).limit(100).all(),
+        ]);
+        const matches = [];
+        for (const f of allFiles || []) {
+          const tagMatch = Array.isArray(f.tags) && f.tags.some((tg) => String(tg).toLowerCase().includes(needle));
+          if (
+            String(f.fileName || '').toLowerCase().includes(needle) ||
+            String(f.caption || '').toLowerCase().includes(needle) ||
+            String(f.folder || '').toLowerCase().includes(needle) ||
+            tagMatch
+          ) {
+            matches.push({ kind: 'file', item: f });
+          }
+          if (matches.length >= 10) break;
+        }
+        for (const b of allBatches || []) {
+          if (matches.length >= 10) break;
+          const tagMatch = Array.isArray(b.tags) && b.tags.some((tg) => String(tg).toLowerCase().includes(needle));
+          if (String(b.folder || '').toLowerCase().includes(needle) || tagMatch) {
+            matches.push({ kind: 'pack', item: b });
+          }
+        }
+
+        if (matches.length === 1) {
+          await this._setPending(bot.botId, chatId, null);
+          await this._renderItemDetail({ bot, client, chatId, kind: matches[0].kind, itemId: matches[0].item.id, access, lang });
+          return true;
+        }
+
+        if (matches.length > 1) {
+          await this._setPending(bot.botId, chatId, null);
+          const kb = inlineKeyboard();
+          for (const m of matches) {
+            const label = m.kind === 'pack'
+              ? `📦 #${m.item.id}${m.item.folder ? ` • ${m.item.folder}` : ''}`
+              : `📁 #${m.item.id} • ${(m.item.fileName || m.item.secret).slice(0, 28)}`;
+            kb.button(label, `adm:${m.kind}:open:${m.item.id}`).row();
+          }
+          kb.button(i18n.t('uploader:panel.btn_home', {}, lang), 'adm:home').row();
+          await client.sendMessage({
+            chat_id: chatId,
+            ...richMessage()
+              .header('🔍', i18n.t('uploader:panel.search_results_title', { count: matches.length }, lang))
+              .build(),
+            reply_markup: kb.buildMarkup(),
+          });
+          return true;
+        }
+      }
+
+      await client.sendMessage({
+        chat_id: chatId,
+        ...richMessage().quote(i18n.t('uploader:panel.search_not_found', {}, lang)).build(),
+        reply_markup: inlineKeyboard()
+          .button(i18n.t('core:nav.cancel', {}, lang), 'adm:home', { style: 'danger' })
+          .row()
+          .buildMarkup(),
+      });
       return true;
     }
 
@@ -2417,6 +2486,31 @@ export class InBotAdminPanel {
           return true;
         }
         patch = { expiresAt: hours === 0 ? null : Math.floor(Date.now() / 1000) + Math.floor(hours * 3600) };
+      } else if (field === 'folder') {
+        const clean = text.trim();
+        patch = { folder: clean.toLowerCase() === 'clear' || clean === '-' ? null : clean.slice(0, 60) };
+      } else if (field === 'tags') {
+        const clean = text.trim();
+        if (clean.toLowerCase() === 'clear' || clean === '-') {
+          patch = { tags: [] };
+        } else {
+          const parsedTags = Array.from(
+            new Set(
+              clean
+                .split(/[\s,،#]+/)
+                .map((s) => s.trim().toLowerCase().slice(0, 32))
+                .filter(Boolean),
+            ),
+          ).slice(0, 10);
+          patch = { tags: parsedTags };
+        }
+      } else if (field === 'price') {
+        const stars = Number(text);
+        if (!Number.isFinite(stars) || stars < 0 || stars > 100000) {
+          await client.sendMessage({ chat_id: chatId, ...richMessage().text(i18n.t('core:errors.invalid_input', {}, lang)).build() });
+          return true;
+        }
+        patch = { starPrice: Math.floor(stars) };
       }
 
       if (patch) {

@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { Search, PlayCircle, PauseCircle, Trash2 } from 'lucide-react';
+import { Search, PlayCircle, PauseCircle, Trash2, Eye, Download } from 'lucide-react';
 import { StatusBadge, Pagination, EmptyState } from '../components/ui.jsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.jsx';
+import { BotDetailModal } from '../components/BotDetailModal.jsx';
 
 export function BotsView({
   t,
@@ -14,8 +15,25 @@ export function BotsView({
   onPageChange,
   onToggleSuspend,
   onDelete,
+  onInspectBot,
+  onExportBots,
 }) {
   const [confirmBot, setConfirmBot] = useState(null);
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailData, setDetailData] = useState(null);
+
+  const handleOpenDetail = async (bot) => {
+    setDetailOpen(true);
+    setDetailLoading(true);
+    setDetailData(null);
+    try {
+      const res = await onInspectBot?.(bot.botId);
+      setDetailData(res || null);
+    } finally {
+      setDetailLoading(false);
+    }
+  };
   return (
     <div className="space-y-4">
       {/* Toolbar */}
@@ -27,14 +45,27 @@ export function BotsView({
           </span>
         </div>
 
-        <div className="flex items-center gap-2.5 min-h-[44px] w-full sm:w-84 rounded-xl bg-[#222834] border border-slate-200/[0.16] focus-within:border-sky-300 px-3.5 transition-colors">
-          <Search className="w-4 h-4 text-slate-400 shrink-0" />
-          <input
-            className="w-full bg-transparent text-[15px] text-slate-50 placeholder:text-slate-400 outline-none py-2"
-            placeholder={t.bots.searchPh}
-            value={botsMeta.q}
-            onChange={(e) => onSearchChange(e.target.value)}
-          />
+        <div className="flex items-center gap-2 w-full sm:w-auto">
+          <div className="flex items-center gap-2.5 min-h-[44px] flex-1 sm:w-72 rounded-xl bg-[#222834] border border-slate-200/[0.16] focus-within:border-sky-300 px-3.5 transition-colors">
+            <Search className="w-4 h-4 text-slate-400 shrink-0" />
+            <input
+              className="w-full bg-transparent text-[15px] text-slate-50 placeholder:text-slate-400 outline-none py-2"
+              placeholder={t.bots.searchPh}
+              value={botsMeta.q}
+              onChange={(e) => onSearchChange(e.target.value)}
+            />
+          </div>
+          {onExportBots && (
+            <button
+              type="button"
+              onClick={onExportBots}
+              title={t.analytics.exportBotsCsv}
+              className="min-h-[44px] px-3 rounded-xl bg-[#222834] hover:bg-[#2a3140] border border-slate-200/[0.16] text-slate-200 text-sm inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              <span className="hidden sm:inline">CSV</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -100,6 +131,16 @@ export function BotsView({
                         </td>
                         <td className="py-3.5 px-4">
                           <div className="flex items-center justify-end gap-2">
+                            {onInspectBot && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenDetail(b)}
+                                title={t.bots.detailTitle}
+                                className="w-9 h-9 rounded-xl bg-slate-200/[0.08] hover:bg-slate-200/[0.16] border border-slate-200/[0.14] text-slate-200 flex items-center justify-center cursor-pointer"
+                              >
+                                <Eye className="w-4 h-4" />
+                              </button>
+                            )}
                             {canSuspend && (
                               <button
                                 type="button"
@@ -170,6 +211,16 @@ export function BotsView({
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
+                    {onInspectBot && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenDetail(b)}
+                        className="w-10 h-10 rounded-xl bg-slate-200/[0.08] border border-slate-200/[0.14] text-slate-200 flex items-center justify-center"
+                        title={t.bots.detailTitle}
+                      >
+                        <Eye className="w-5 h-5" />
+                      </button>
+                    )}
                     {canSuspend && (
                       <button
                         type="button"
@@ -229,6 +280,14 @@ export function BotsView({
         busyLabel={t.bots.deleting}
         onCancel={() => setConfirmBot(null)}
         onConfirm={() => onDelete(confirmBot.botId)}
+      />
+
+      <BotDetailModal
+        open={detailOpen}
+        t={t}
+        detail={detailData}
+        loading={detailLoading}
+        onClose={() => setDetailOpen(false)}
       />
     </div>
   );

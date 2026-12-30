@@ -15,8 +15,10 @@ export const ALL_ADMIN_PERMISSIONS = [
   'users.view',
   'users.slots',
   'users.ban',
+  'users.message',
   'broadcast.view',
   'broadcast.send',
+  'audit.view',
   'admins.manage',
   'settings.manage',
 ];
@@ -34,6 +36,7 @@ export const PERMISSION_IMPLIES = {
   'bots.manage': ['bots.view', 'bots.suspend', 'bots.delete'],
   'users.slots': ['users.view'],
   'users.ban': ['users.view'],
+  'users.message': ['users.view'],
   'users.manage': ['users.view', 'users.slots'],
   'broadcast.send': ['broadcast.view'],
 };

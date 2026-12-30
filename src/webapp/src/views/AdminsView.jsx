@@ -7,9 +7,9 @@ const PERM_GROUPS = [
   { id: 'overview', perms: ['dashboard.view', 'monitor.view', 'monitor.actions', 'cache.clear'] },
   { id: 'sponsor', perms: ['sponsor.view', 'sponsor.manage'] },
   { id: 'bots', perms: ['bots.view', 'bots.suspend', 'bots.delete'] },
-  { id: 'users', perms: ['users.view', 'users.slots', 'users.ban'] },
+  { id: 'users', perms: ['users.view', 'users.slots', 'users.ban', 'users.message'] },
   { id: 'broadcast', perms: ['broadcast.view', 'broadcast.send'] },
-  { id: 'system', perms: ['admins.manage', 'settings.manage'] },
+  { id: 'system', perms: ['audit.view', 'admins.manage', 'settings.manage'] },
 ];
 
 const PERM_IMPLIES = {
@@ -19,6 +19,7 @@ const PERM_IMPLIES = {
   'bots.delete': ['bots.view'],
   'users.slots': ['users.view'],
   'users.ban': ['users.view'],
+  'users.message': ['users.view'],
   'broadcast.send': ['broadcast.view'],
 };
 

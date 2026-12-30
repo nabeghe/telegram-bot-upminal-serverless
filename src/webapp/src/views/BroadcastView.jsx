@@ -11,6 +11,8 @@ import {
   Eye,
   AlertTriangle,
   Link2,
+  Bookmark,
+  Clock,
 } from 'lucide-react';
 import {
   Panel,
@@ -60,6 +62,9 @@ export function BroadcastView({
   broadcastData,
   broadcastForm,
   setBroadcastForm,
+  templates = [],
+  onSaveTemplate,
+  onDeleteTemplate,
   estimatedRecipients,
   estimating,
   liveRefresh,
@@ -72,9 +77,32 @@ export function BroadcastView({
   onDeleteBroadcast,
 }) {
   const [linkInput, setLinkInput] = useState('');
+  const [templateName, setTemplateName] = useState('');
   const [confirmAction, setConfirmAction] = useState(null); // { type: 'cancel'|'delete', job }
   const [previewing, setPreviewing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  const handleLoadTemplate = (tpl) => {
+    const opts = tpl.options || {};
+    setBroadcastForm((prev) => ({
+      ...prev,
+      mode: tpl.mode === 'copy' ? 'copy' : 'text',
+      text: tpl.text || '',
+      sourceChatId: tpl.sourceChatId ? String(tpl.sourceChatId) : '',
+      sourceMessageId: tpl.sourceMessageId ? String(tpl.sourceMessageId) : '',
+      captionOverride: opts.captionOverride || '',
+      buttons: Array.isArray(opts.buttons) ? opts.buttons : [],
+      disablePreview: opts.disablePreview !== false,
+      disableNotification: Boolean(opts.disableNotification),
+      protectContent: Boolean(opts.protectContent),
+    }));
+  };
+
+  const handleSaveTemplateClick = async () => {
+    if (!templateName.trim() || !onSaveTemplate) return;
+    await onSaveTemplate(templateName.trim());
+    setTemplateName('');
+  };
 
   const jobs = broadcastData.jobs || [];
   const nowSec = broadcastData.nowSec || Math.floor(Date.now() / 1000);
@@ -474,6 +502,75 @@ export function BroadcastView({
               )}
             </div>
 
+            {/* Saved Templates Bar */}
+            <div className="space-y-2.5 rounded-xl bg-[#1a1f29] border border-slate-200/[0.12] p-3.5">
+              <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-100">
+                <Bookmark className="w-4 h-4 text-sky-300" />
+                <span>{t.broadcast.templatesTitle} ({templates.length})</span>
+              </div>
+              {templates.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {templates.map((tpl) => (
+                    <div
+                      key={tpl.id}
+                      className="inline-flex items-center rounded-lg bg-[#222834] border border-slate-200/[0.14] overflow-hidden"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleLoadTemplate(tpl)}
+                        className="px-2.5 py-1.5 text-xs text-slate-100 hover:bg-slate-200/[0.1] cursor-pointer"
+                      >
+                        {tpl.name}
+                      </button>
+                      {onDeleteTemplate && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteTemplate(tpl.id)}
+                          className="px-1.5 py-1.5 text-red-300 hover:bg-red-500/20 border-s border-slate-200/[0.12] cursor-pointer"
+                          title={t.broadcast.delete}
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="flex items-center gap-2">
+                <input
+                  className={`${INPUT_CLS} !min-h-[38px] text-sm`}
+                  placeholder={t.broadcast.templateNamePh}
+                  value={templateName}
+                  onChange={(e) => setTemplateName(e.target.value)}
+                />
+                <button
+                  type="button"
+                  disabled={!templateName.trim()}
+                  onClick={handleSaveTemplateClick}
+                  className="min-h-[38px] px-3 rounded-xl bg-slate-200/[0.12] hover:bg-slate-200/[0.2] disabled:opacity-40 text-slate-100 text-xs font-semibold shrink-0 cursor-pointer"
+                >
+                  {t.broadcast.saveTemplateBtn}
+                </button>
+              </div>
+            </div>
+
+            {/* Schedule Date/Time (Optional) */}
+            <div className="space-y-1.5 rounded-xl bg-[#1a1f29] border border-slate-200/[0.12] p-3.5">
+              <label className="flex items-center gap-1.5 text-sm font-semibold text-slate-100">
+                <Clock className="w-4 h-4 text-amber-300" />
+                <span>{t.broadcast.scheduleLabel}</span>
+              </label>
+              <input
+                type="datetime-local"
+                dir="ltr"
+                className={`${INPUT_CLS} font-mono text-sm`}
+                value={broadcastForm.scheduledAtInput || ''}
+                onChange={(e) =>
+                  setBroadcastForm({ ...broadcastForm, scheduledAtInput: e.target.value })
+                }
+              />
+            </div>
+
             {/* Delivery Options */}
             <div className="rounded-xl bg-[#1a1f29] border border-slate-200/[0.12] px-4 divide-y divide-slate-200/[0.1]">
               {!isCopyMode && (
@@ -582,7 +679,8 @@ export function BroadcastView({
                         ? 'zinc'
                         : 'amber';
 
-                const isRunning = job.status === 'queued' || job.status === 'running';
+                const isRunning =
+                  job.status === 'queued' || job.status === 'running' || job.status === 'scheduled';
                 const isPaused = job.status === 'paused';
 
                 const elapsed =
@@ -620,6 +718,15 @@ export function BroadcastView({
                     </div>
 
                     {/* Preview Line */}
+                    {job.status === 'scheduled' && job.scheduledAt && (
+                      <div className="text-xs font-mono text-amber-200 flex items-center gap-1.5">
+                        <Clock className="w-3.5 h-3.5" />
+                        <span>
+                          {t.broadcast.scheduledFor}:{' '}
+                          {new Date(Number(job.scheduledAt) * 1000).toLocaleString()}
+                        </span>
+                      </div>
+                    )}
                     <div className="text-sm text-slate-300 line-clamp-2 leading-relaxed">
                       {job.mode === 'copy'
                         ? `copyMessage: chat ${job.sourceChatId} / msg #${job.sourceMessageId}${

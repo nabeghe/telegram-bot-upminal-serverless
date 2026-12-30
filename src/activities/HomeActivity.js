@@ -1,4 +1,4 @@
-import { db } from 'sdk';
+import { db, api } from 'sdk';
 import { eq } from 'sdk/db';
 import { userVaults } from '../../tgcloud/schema.js';
 import { Activity } from '../core/activity/Activity.js';
@@ -114,18 +114,43 @@ export class HomeActivity extends Activity {
     const quota = await getUserBotQuota(ctx.userId, settings);
     const canCreate = Boolean(settings.allowNewBots && quota.canCreate);
 
+    const cardRows = [
+      { icon: '🤖', label: i18n.t('manager:home.stats_bots', {}, lang), value: stats.botsCount },
+      { icon: '🗄', label: i18n.t('manager:home.stats_vaults', {}, lang), value: vaultsCount },
+      { icon: '📁', label: i18n.t('manager:home.stats_files', {}, lang), value: stats.filesCount },
+      { icon: '📥', label: i18n.t('manager:home.stats_downloads', {}, lang), value: stats.downloadsCount },
+    ];
+    if (quota.isVip) {
+      const untilDate = new Date(quota.vipUntil * 1000).toISOString().slice(0, 10);
+      cardRows.push({
+        icon: '👑',
+        label: i18n.t('manager:vip.status_label', {}, lang),
+        value: i18n.t('manager:vip.active_until', { until: untilDate }, lang),
+      });
+    }
+
     const msg = richMessage()
       .header('⚡️', i18n.t('manager:home.title', { bot_name: botName }, lang))
       .text(i18n.t('manager:home.subtitle', {}, lang))
-      .card([
-        { icon: '🤖', label: i18n.t('manager:home.stats_bots', {}, lang), value: stats.botsCount },
-        { icon: '🗄', label: i18n.t('manager:home.stats_vaults', {}, lang), value: vaultsCount },
-        { icon: '📁', label: i18n.t('manager:home.stats_files', {}, lang), value: stats.filesCount },
-        { icon: '📥', label: i18n.t('manager:home.stats_downloads', {}, lang), value: stats.downloadsCount },
-      ])
+      .card(cardRows)
       .build();
 
     const replyMarkup = buildHomeReplyKeyboard({ lang, isAdmin, canCreate, settings });
+
+    if (quota.vipEnabled && quota.vipStarPrice > 0) {
+      const kb = inlineKeyboard()
+        .button(
+          i18n.t(
+            quota.isVip ? 'manager:vip.btn_extend' : 'manager:vip.btn_buy',
+            { price: quota.vipStarPrice, days: quota.vipDurationDays },
+            lang,
+          ),
+          'home:buy_vip',
+          { style: 'primary' },
+        )
+        .row();
+      return { ...msg, replyMarkup, keyboard: kb.buildRows() };
+    }
 
     return { ...msg, replyMarkup };
   }
@@ -150,6 +175,35 @@ export class HomeActivity extends Activity {
     }
     if (data === 'home:admin') {
       await ctx.navigation.navigate(ctx.chatId, 'admin_launch', {}, ctx);
+      return true;
+    }
+    if (data === 'home:buy_vip') {
+      const lang = ctx.lang || 'fa';
+      const settings = await platformSettingsService.getAll();
+      const price = Math.max(0, Number(settings.vipStarPrice || 0));
+      const days = Math.max(1, Number(settings.vipDurationDays || 30));
+      if (!settings.vipEnabled || price <= 0) {
+        await api.answerCallbackQuery({
+          callback_query_id: callbackQuery.id,
+          text: i18n.t('manager:vip.disabled', {}, lang),
+          show_alert: true,
+        });
+        return true;
+      }
+      await api.sendInvoice({
+        chat_id: ctx.chatId,
+        title: i18n.t('manager:vip.invoice_title', { days }, lang),
+        description: i18n.t(
+          'manager:vip.invoice_desc',
+          { days, slots: Number(settings.vipExtraBotSlots || 0) },
+          lang,
+        ),
+        payload: `vip_sub:${ctx.userId}:${days}`,
+        provider_token: '',
+        currency: 'XTR',
+        prices: [{ label: i18n.t('manager:vip.invoice_label', { days }, lang), amount: price }],
+      });
+      await api.answerCallbackQuery({ callback_query_id: callbackQuery.id }).catch(() => {});
       return true;
     }
     return false;

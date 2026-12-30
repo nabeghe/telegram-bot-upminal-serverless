@@ -127,4 +127,12 @@ export class BotApiClient {
   answerCallbackQuery(params) {
     return this.call('answerCallbackQuery', params);
   }
+
+  sendInvoice(params) {
+    return this.call('sendInvoice', params);
+  }
+
+  answerPreCheckoutQuery(params) {
+    return this.call('answerPreCheckoutQuery', params);
+  }
 }

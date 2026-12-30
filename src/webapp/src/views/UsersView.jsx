@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { Search, Star, Ban } from 'lucide-react';
+import { Search, Star, Ban, Eye, Download } from 'lucide-react';
 import { StatusBadge, Pagination, EmptyState } from '../components/ui.jsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.jsx';
+import { UserDetailModal } from '../components/UserDetailModal.jsx';
 
 export function UsersView({
   t,
@@ -10,12 +11,31 @@ export function UsersView({
   usersMeta,
   canGrantSlots = true,
   canBan = true,
+  canMessage = true,
   onSearchChange,
   onPageChange,
   onGrantSlot,
   onToggleBan,
+  onInspectUser,
+  onSendDirectMessage,
+  onExportUsers,
 }) {
   const [confirmBanUser, setConfirmBanUser] = useState(null);
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailData, setDetailData] = useState(null);
+
+  const handleOpenDetail = async (user) => {
+    setDetailOpen(true);
+    setDetailLoading(true);
+    setDetailData(null);
+    try {
+      const res = await onInspectUser?.(user.chatId);
+      setDetailData(res || null);
+    } finally {
+      setDetailLoading(false);
+    }
+  };
 
   const handleBanClick = (user) => {
     if (user.isBanned) {
@@ -35,14 +55,27 @@ export function UsersView({
           </span>
         </div>
 
-        <div className="flex items-center gap-2.5 min-h-[44px] w-full sm:w-84 rounded-xl bg-[#222834] border border-slate-200/[0.16] focus-within:border-sky-300 px-3.5 transition-colors">
-          <Search className="w-4 h-4 text-slate-400 shrink-0" />
-          <input
-            className="w-full bg-transparent text-[15px] text-slate-50 placeholder:text-slate-400 outline-none py-2"
-            placeholder={t.users.searchPh}
-            value={usersMeta.q}
-            onChange={(e) => onSearchChange(e.target.value)}
-          />
+        <div className="flex items-center gap-2 w-full sm:w-auto">
+          <div className="flex items-center gap-2.5 min-h-[44px] flex-1 sm:w-72 rounded-xl bg-[#222834] border border-slate-200/[0.16] focus-within:border-sky-300 px-3.5 transition-colors">
+            <Search className="w-4 h-4 text-slate-400 shrink-0" />
+            <input
+              className="w-full bg-transparent text-[15px] text-slate-50 placeholder:text-slate-400 outline-none py-2"
+              placeholder={t.users.searchPh}
+              value={usersMeta.q}
+              onChange={(e) => onSearchChange(e.target.value)}
+            />
+          </div>
+          {onExportUsers && (
+            <button
+              type="button"
+              onClick={onExportUsers}
+              title={t.analytics.exportUsersCsv}
+              className="min-h-[44px] px-3 rounded-xl bg-[#222834] hover:bg-[#2a3140] border border-slate-200/[0.16] text-slate-200 text-sm inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              <span className="hidden sm:inline">CSV</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -93,6 +126,16 @@ export function UsersView({
                       </td>
                       <td className="py-3.5 px-4">
                         <div className="flex items-center justify-end gap-2">
+                          {onInspectUser && (
+                            <button
+                              type="button"
+                              title={t.users.detailTitle}
+                              onClick={() => handleOpenDetail(u)}
+                              className="w-9 h-9 rounded-xl bg-slate-200/[0.08] hover:bg-slate-200/[0.16] border border-slate-200/[0.14] text-slate-200 flex items-center justify-center cursor-pointer"
+                            >
+                              <Eye className="w-4 h-4" />
+                            </button>
+                          )}
                           {canGrantSlots && (
                             <button
                               type="button"
@@ -145,6 +188,16 @@ export function UsersView({
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
+                  {onInspectUser && (
+                    <button
+                      type="button"
+                      title={t.users.detailTitle}
+                      onClick={() => handleOpenDetail(u)}
+                      className="w-9 h-9 rounded-xl bg-slate-200/[0.08] border border-slate-200/[0.14] text-slate-200 flex items-center justify-center"
+                    >
+                      <Eye className="w-4 h-4" />
+                    </button>
+                  )}
                   {canGrantSlots && (
                     <button
                       type="button"
@@ -206,6 +259,16 @@ export function UsersView({
         busyLabel={t.users.confirmBanBtn}
         onCancel={() => setConfirmBanUser(null)}
         onConfirm={() => onToggleBan(confirmBanUser.chatId)}
+      />
+
+      <UserDetailModal
+        open={detailOpen}
+        t={t}
+        detail={detailData}
+        loading={detailLoading}
+        canMessage={canMessage}
+        onClose={() => setDetailOpen(false)}
+        onSendMessage={onSendDirectMessage}
       />
     </div>
   );

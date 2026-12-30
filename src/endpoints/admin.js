@@ -21,10 +21,14 @@ import {
   scheduledDeletions,
   starPayments,
   broadcastJobs,
+  broadcastTemplates,
   botCleanups,
+  adminAuditLogs,
+  botFilePurchases,
 } from '../../tgcloud/schema.js';
 import { adminManager, ALL_ADMIN_PERMISSIONS } from '../core/auth/AdminManager.js';
 import { platformSettingsService } from '../core/settings/PlatformSettings.js';
+import { logAdminAction } from '../core/audit/AuditLogger.js';
 import { deleteManagedBotCascade } from '../services/ManagedBotCascade.js';
 import { computeReorderUpdates, nextSortOrder } from '../utils/sortOrder.js';
 import { BotApiClient } from '../core/telegram/BotApiClient.js';
@@ -209,6 +213,18 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
       const hasExplicitSortOrder =
         payload.sortOrder !== undefined && payload.sortOrder !== null && String(payload.sortOrder).trim() !== '';
 
+      const startsAt =
+        payload.startsAt !== null && payload.startsAt !== undefined && String(payload.startsAt).trim() !== ''
+          ? Math.max(0, parseFiniteInt(payload.startsAt, 0)) || null
+          : null;
+      const endsAt =
+        payload.endsAt !== null && payload.endsAt !== undefined && String(payload.endsAt).trim() !== ''
+          ? Math.max(0, parseFiniteInt(payload.endsAt, 0)) || null
+          : null;
+      if (startsAt && endsAt && endsAt <= startsAt) {
+        throw new EndpointError('Campaign end time must be after start time', { code: 'INVALID_INPUT' });
+      }
+
       const baseValues = {
         title: title.slice(0, 80),
         inviteLink: inviteLink.slice(0, 300),
@@ -219,6 +235,8 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
         targetScope,
         targetBotIds,
         targetImpressions: Math.max(0, parseFiniteInt(payload.targetImpressions, 0)),
+        startsAt,
+        endsAt,
         isActive: payload.isActive !== false,
         updatedAt: new Date(),
       };
@@ -299,6 +317,12 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
       await db.delete(globalForceJoinMembers).where(eq(globalForceJoinMembers.channelId, id)).run();
       await db.delete(globalForceJoinLogs).where(eq(globalForceJoinLogs.channelId, id)).run();
       await db.delete(globalForceJoinChannels).where(eq(globalForceJoinChannels.id, id)).run();
+      await logAdminAction({
+        adminUserId: callerId,
+        action: 'sponsor.delete',
+        targetType: 'sponsor',
+        targetId: id,
+      });
       return { deleted: id };
     }
 
@@ -411,6 +435,13 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
         .where(eq(chats.chatId, chatId))
         .run();
       const updated = await db.select().from(chats).where(eq(chats.chatId, chatId)).get();
+      await logAdminAction({
+        adminUserId: callerId,
+        action: 'user.grant_slot',
+        targetType: 'user',
+        targetId: chatId,
+        details: { delta, extraBotSlots: updated?.extraBotSlots || 0 },
+      });
       return { chatId, extraBotSlots: updated?.extraBotSlots || 0 };
     }
 
@@ -514,6 +545,13 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
         await tasks.enqueue('pollManagedBots', { trigger: 'unsuspend' }).catch(() => {});
       }
 
+      await logAdminAction({
+        adminUserId: callerId,
+        action: suspend ? 'bot.suspend' : 'bot.unsuspend',
+        targetType: 'bot',
+        targetId: botId,
+        details: { username: bot.username },
+      });
       return { botId, status: suspend ? 'suspended' : 'active' };
     }
 
@@ -524,6 +562,12 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
         throw new EndpointError('Valid botId required', { code: 'INVALID_INPUT' });
       }
       const result = await deleteManagedBotCascade(botId, { reason: 'admin', background: true });
+      await logAdminAction({
+        adminUserId: callerId,
+        action: 'bot.delete',
+        targetType: 'bot',
+        targetId: botId,
+      });
       return { deleted: botId, ...result };
     }
 
@@ -771,6 +815,10 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
         totalRecipients = await db.$count(targetTable, and(...conditions));
       }
 
+      const nowSec = Math.floor(Date.now() / 1000);
+      const rawSched = payload.scheduledAt ? parseFiniteInt(payload.scheduledAt, 0) : 0;
+      const isScheduled = rawSched > nowSec + 30;
+
       const inserted = await db
         .insert(broadcastJobs)
         .values({
@@ -782,7 +830,8 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
           sourceMessageId,
           filters,
           options,
-          status: 'queued',
+          status: isScheduled ? 'scheduled' : 'queued',
+          scheduledAt: isScheduled ? rawSched : null,
           totalRecipients,
           createdBy: callerId,
           updatedAt: new Date(),
@@ -790,10 +839,88 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
         .returning();
 
       const job = inserted?.[0];
-      if (job?.id) {
+      if (job?.id && !isScheduled) {
         await tasks.enqueue('runBroadcast', { jobId: job.id });
       }
+      await logAdminAction({
+        adminUserId: callerId,
+        action: isScheduled ? 'broadcast.schedule' : 'broadcast.start',
+        targetType: 'broadcast',
+        targetId: job?.id,
+        details: { targetType, mode, totalRecipients, scheduledAt: isScheduled ? rawSched : null },
+      });
       return { job };
+    }
+
+    case 'listBroadcastTemplates': {
+      await requirePerm(callerId, 'broadcast.view');
+      const items = await db
+        .select()
+        .from(broadcastTemplates)
+        .orderBy(desc(broadcastTemplates.updatedAt), desc(broadcastTemplates.id))
+        .limit(50)
+        .all();
+      return { items };
+    }
+
+    case 'saveBroadcastTemplate': {
+      await requirePerm(callerId, 'broadcast.send');
+      const name = String(payload.name || '').trim().slice(0, 80);
+      if (!name) throw new EndpointError('Template name is required', { code: 'INVALID_INPUT' });
+      const mode = payload.mode === 'copy' ? 'copy' : 'text';
+      const text = String(payload.text || '').slice(0, 4000);
+      const sourceChatId = payload.sourceChatId ? Number(payload.sourceChatId) : null;
+      const sourceMessageId = payload.sourceMessageId ? Number(payload.sourceMessageId) : null;
+      const options = normalizeBroadcastOptions(payload.options || {});
+
+      if (payload.id) {
+        await db
+          .update(broadcastTemplates)
+          .set({ name, mode, text, sourceChatId, sourceMessageId, options, updatedAt: new Date() })
+          .where(eq(broadcastTemplates.id, Number(payload.id)))
+          .run();
+      } else {
+        await db
+          .insert(broadcastTemplates)
+          .values({
+            name,
+            mode,
+            text,
+            sourceChatId,
+            sourceMessageId,
+            options,
+            createdBy: callerId,
+            updatedAt: new Date(),
+          })
+          .run();
+      }
+      await logAdminAction({
+        adminUserId: callerId,
+        action: 'broadcast.template_save',
+        targetType: 'template',
+        targetId: name,
+      });
+      const items = await db
+        .select()
+        .from(broadcastTemplates)
+        .orderBy(desc(broadcastTemplates.updatedAt), desc(broadcastTemplates.id))
+        .limit(50)
+        .all();
+      return { items };
+    }
+
+    case 'deleteBroadcastTemplate': {
+      await requirePerm(callerId, 'broadcast.send');
+      const id = Number(payload.id);
+      if (!id) throw new EndpointError('Template id required', { code: 'INVALID_INPUT' });
+      await db.delete(broadcastTemplates).where(eq(broadcastTemplates.id, id)).run();
+      await logAdminAction({
+        adminUserId: callerId,
+        action: 'broadcast.template_delete',
+        targetType: 'template',
+        targetId: id,
+      });
+      return { deleted: id };
     }
 
     case 'pauseBroadcast': {
@@ -846,7 +973,7 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
         .where(
           and(
             eq(broadcastJobs.id, jobId),
-            inArray(broadcastJobs.status, ['queued', 'running', 'paused']),
+            inArray(broadcastJobs.status, ['scheduled', 'queued', 'running', 'paused']),
           ),
         )
         .run();
@@ -930,7 +1057,376 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
         await tasks.enqueue('pollManagedBots', { trigger: 'unban' }).catch(() => {});
       }
 
+      await logAdminAction({
+        adminUserId: callerId,
+        action: nextBanned ? 'user.ban' : 'user.unban',
+        targetType: 'user',
+        targetId: chatId,
+        details: { reason: payload.reason || null },
+      });
+
       return { chatId, isBanned: nextBanned };
+    }
+
+    case 'getUserDetails': {
+      await requirePerm(callerId, 'users.view');
+      const chatId = Number(payload.chatId);
+      if (!chatId) throw new EndpointError('Valid chatId required', { code: 'INVALID_INPUT' });
+      const userRow = await db.select().from(chats).where(eq(chats.chatId, chatId)).get();
+      if (!userRow) throw new EndpointError('User not found', { code: 'NOT_FOUND' });
+
+      const [ownedBots, payments] = await Promise.all([
+        db
+          .select({
+            botId: managedBots.botId,
+            username: managedBots.username,
+            role: managedBots.role,
+            status: managedBots.status,
+            createdAt: managedBots.createdAt,
+          })
+          .from(managedBots)
+          .where(eq(managedBots.ownerUserId, chatId))
+          .orderBy(desc(managedBots.createdAt))
+          .limit(30)
+          .all(),
+        db
+          .select()
+          .from(starPayments)
+          .where(eq(starPayments.userId, chatId))
+          .orderBy(desc(starPayments.createdAt))
+          .limit(20)
+          .all(),
+      ]);
+
+      return {
+        user: userRow,
+        bots: ownedBots || [],
+        payments: payments || [],
+        nowSec: Math.floor(Date.now() / 1000),
+      };
+    }
+
+    case 'sendDirectMessage': {
+      const canMsg =
+        (await adminManager.hasPermission(callerId, 'users.message')) ||
+        (await adminManager.hasPermission(callerId, 'broadcast.send'));
+      if (!canMsg) {
+        throw new EndpointError('Forbidden: insufficient admin permissions', {
+          code: 'FORBIDDEN',
+          required: 'users.message',
+        });
+      }
+      const chatId = Number(payload.chatId);
+      const text = String(payload.text || '').trim();
+      if (!chatId || !text) {
+        throw new EndpointError('chatId and text are required', { code: 'INVALID_INPUT' });
+      }
+      await api.sendMessage({
+        chat_id: chatId,
+        text: text.slice(0, 4000),
+        parse_mode: 'HTML',
+        disable_web_page_preview: true,
+      });
+      await logAdminAction({
+        adminUserId: callerId,
+        action: 'user.direct_message',
+        targetType: 'user',
+        targetId: chatId,
+        details: { length: text.length },
+      });
+      return { sent: true, chatId };
+    }
+
+    case 'getBotDetails': {
+      await requirePerm(callerId, 'bots.view');
+      const botId = Number(payload.botId);
+      if (!botId) throw new EndpointError('Valid botId required', { code: 'INVALID_INPUT' });
+      const bot = await db.select().from(managedBots).where(eq(managedBots.botId, botId)).get();
+      if (!bot) throw new EndpointError('Bot not found', { code: 'NOT_FOUND' });
+
+      const [owner, vaults, subAdmins, recentFiles, totalBatches, totalUsers, starsRow] = await Promise.all([
+        db
+          .select({ chatId: chats.chatId, username: chats.username, firstName: chats.firstName })
+          .from(chats)
+          .where(eq(chats.chatId, bot.ownerUserId))
+          .get(),
+        db
+          .select({ id: botVaultChannels.id, chatId: botVaultChannels.chatId, title: botVaultChannels.title, isActive: botVaultChannels.isActive })
+          .from(botVaultChannels)
+          .where(eq(botVaultChannels.botId, botId))
+          .all(),
+        db
+          .select({ userId: botAdmins.userId, label: botAdmins.label, permissions: botAdmins.permissions })
+          .from(botAdmins)
+          .where(eq(botAdmins.botId, botId))
+          .all(),
+        db
+          .select({
+            id: botFiles.id,
+            secret: botFiles.secret,
+            fileName: botFiles.fileName,
+            mediaType: botFiles.mediaType,
+            folder: botFiles.folder,
+            starPrice: botFiles.starPrice,
+            downloadCount: botFiles.downloadCount,
+            isActive: botFiles.isActive,
+          })
+          .from(botFiles)
+          .where(eq(botFiles.botId, botId))
+          .orderBy(desc(botFiles.id))
+          .limit(15)
+          .all(),
+        db.$count(botBatches, eq(botBatches.botId, botId)),
+        db.$count(botChats, eq(botChats.botId, botId)),
+        db.get(sql`SELECT COALESCE(SUM(stars_paid), 0) AS total, COUNT(*) AS cnt FROM bot_file_purchases WHERE bot_id = ${botId}`),
+      ]);
+
+      const { token: _redacted, ...safeBot } = bot;
+      return {
+        bot: safeBot,
+        owner: owner || null,
+        vaults: vaults || [],
+        subAdmins: subAdmins || [],
+        recentFiles: recentFiles || [],
+        totalBatches,
+        totalUsers,
+        starsEarned: Number(starsRow?.total || 0),
+        starsPurchases: Number(starsRow?.cnt || 0),
+      };
+    }
+
+    case 'getAnalytics': {
+      await requirePerm(callerId, 'dashboard.view');
+      const days = Number(payload.days) === 30 ? 30 : 7;
+      const nowSec = Math.floor(Date.now() / 1000);
+      const startSec = nowSec - days * 86400;
+
+      const [userRows, botRows, fileRows, starRows, childStarRows, topBots, topFiles] = await Promise.all([
+        db.all(sql`SELECT date(created_at, 'unixepoch') AS day, COUNT(*) AS cnt FROM chats WHERE type = 'private' AND created_at >= ${startSec} GROUP BY day`),
+        db.all(sql`SELECT date(created_at, 'unixepoch') AS day, COUNT(*) AS cnt FROM managed_bots WHERE created_at >= ${startSec} GROUP BY day`),
+        db.all(sql`SELECT date(created_at, 'unixepoch') AS day, COUNT(*) AS cnt FROM bot_files WHERE created_at >= ${startSec} GROUP BY day`),
+        db.all(sql`SELECT date(created_at, 'unixepoch') AS day, COALESCE(SUM(amount), 0) AS total, COUNT(*) AS cnt FROM star_payments WHERE created_at >= ${startSec} GROUP BY day`),
+        db.all(sql`SELECT date(created_at, 'unixepoch') AS day, COALESCE(SUM(stars_paid), 0) AS total, COUNT(*) AS cnt FROM bot_file_purchases WHERE created_at >= ${startSec} GROUP BY day`),
+        db.all(sql`SELECT mb.bot_id AS botId, mb.username, mb.status, COUNT(bf.id) AS filesCount, COALESCE(SUM(bf.download_count), 0) AS downloadsCount FROM managed_bots mb LEFT JOIN bot_files bf ON bf.bot_id = mb.bot_id GROUP BY mb.bot_id ORDER BY downloadsCount DESC, filesCount DESC LIMIT 10`),
+        db.all(sql`SELECT bf.id, bf.secret, bf.file_name AS fileName, bf.media_type AS mediaType, bf.download_count AS downloadCount, bf.star_price AS starPrice, mb.username AS botUsername FROM bot_files bf LEFT JOIN managed_bots mb ON mb.bot_id = bf.bot_id ORDER BY bf.download_count DESC LIMIT 10`),
+      ]);
+
+      const toMap = (rows, key = 'cnt') => {
+        const m = new Map();
+        for (const r of rows || []) {
+          if (r?.day) m.set(String(r.day), Number(r[key] || 0));
+        }
+        return m;
+      };
+
+      const uMap = toMap(userRows);
+      const bMap = toMap(botRows);
+      const fMap = toMap(fileRows);
+      const sMap = toMap(starRows, 'total');
+      const csMap = toMap(childStarRows, 'total');
+
+      const series = [];
+      for (let i = days - 1; i >= 0; i--) {
+        const d = new Date((nowSec - i * 86400) * 1000).toISOString().slice(0, 10);
+        series.push({
+          date: d,
+          users: uMap.get(d) || 0,
+          bots: bMap.get(d) || 0,
+          files: fMap.get(d) || 0,
+          stars: (sMap.get(d) || 0) + (csMap.get(d) || 0),
+        });
+      }
+
+      return {
+        days,
+        series,
+        topBots: topBots || [],
+        topFiles: topFiles || [],
+      };
+    }
+
+    case 'listAuditLogs': {
+      await requirePerm(callerId, 'audit.view');
+      const page = Math.max(0, parseFiniteInt(payload.page, 0));
+      const pageSize = Math.max(5, Math.min(50, parseFiniteInt(payload.pageSize, 20)));
+      const actionFilter = String(payload.actionFilter || '').trim();
+
+      const whereCond = actionFilter ? eq(adminAuditLogs.action, actionFilter) : undefined;
+      const [items, total] = await Promise.all([
+        (whereCond
+          ? db.select().from(adminAuditLogs).where(whereCond)
+          : db.select().from(adminAuditLogs)
+        )
+          .orderBy(desc(adminAuditLogs.id))
+          .limit(pageSize)
+          .offset(page * pageSize)
+          .all(),
+        whereCond ? db.$count(adminAuditLogs, whereCond) : db.$count(adminAuditLogs),
+      ]);
+
+      return { items: items || [], total, page, pageSize };
+    }
+
+    case 'exportReport': {
+      const reportType = String(payload.type || 'users');
+      if (reportType === 'users') {
+        await requirePerm(callerId, 'users.view');
+        const rows = await db
+          .select({
+            chatId: chats.chatId,
+            username: chats.username,
+            firstName: chats.firstName,
+            languageCode: chats.languageCode,
+            status: chats.status,
+            isBanned: chats.isBanned,
+            extraBotSlots: chats.extraBotSlots,
+            vipUntil: chats.vipUntil,
+            createdAt: chats.createdAt,
+          })
+          .from(chats)
+          .where(eq(chats.type, 'private'))
+          .orderBy(desc(chats.createdAt))
+          .limit(5000)
+          .all();
+        return { type: 'users', rows: rows || [] };
+      }
+      if (reportType === 'bots') {
+        await requirePerm(callerId, 'bots.view');
+        const rows = await db
+          .select({
+            botId: managedBots.botId,
+            username: managedBots.username,
+            ownerUserId: managedBots.ownerUserId,
+            role: managedBots.role,
+            status: managedBots.status,
+            createdAt: managedBots.createdAt,
+          })
+          .from(managedBots)
+          .orderBy(desc(managedBots.createdAt))
+          .limit(5000)
+          .all();
+        return { type: 'bots', rows: rows || [] };
+      }
+      if (reportType === 'payments') {
+        await requirePerm(callerId, 'dashboard.view');
+        const rows = await db
+          .select()
+          .from(starPayments)
+          .orderBy(desc(starPayments.createdAt))
+          .limit(5000)
+          .all();
+        return { type: 'payments', rows: rows || [] };
+      }
+      throw new EndpointError('Unknown report type', { code: 'INVALID_INPUT' });
+    }
+
+    case 'exportConfig': {
+      if (!adminManager.isSuperAdmin(callerId)) {
+        throw new EndpointError('Only root superadmins can export platform config', { code: 'FORBIDDEN' });
+      }
+      const [settingsAll, sponsorsAll, adminsAll] = await Promise.all([
+        platformSettingsService.getAll(),
+        db
+          .select()
+          .from(globalForceJoinChannels)
+          .orderBy(asc(globalForceJoinChannels.sortOrder), asc(globalForceJoinChannels.id))
+          .all(),
+        db.select().from(platformAdmins).all(),
+      ]);
+      await logAdminAction({
+        adminUserId: callerId,
+        action: 'config.export',
+        targetType: 'system',
+      });
+      return {
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        settings: settingsAll,
+        sponsors: sponsorsAll || [],
+        admins: (adminsAll || []).map((a) => ({
+          userId: a.userId,
+          role: a.role,
+          label: a.label,
+          permissions: a.permissions,
+        })),
+      };
+    }
+
+    case 'importConfig': {
+      if (!adminManager.isSuperAdmin(callerId)) {
+        throw new EndpointError('Only root superadmins can import platform config', { code: 'FORBIDDEN' });
+      }
+      const cfg = payload?.config && typeof payload.config === 'object' ? payload.config : payload;
+      if (!cfg || typeof cfg !== 'object') {
+        throw new EndpointError('Invalid config JSON object', { code: 'INVALID_INPUT' });
+      }
+
+      let importedSettings = false;
+      let importedSponsors = 0;
+      let importedAdmins = 0;
+
+      if (cfg.settings && typeof cfg.settings === 'object') {
+        await platformSettingsService.setMany(cfg.settings);
+        importedSettings = true;
+      }
+
+      if (Array.isArray(cfg.sponsors)) {
+        await db.delete(globalForceJoinChannels).run();
+        for (let i = 0; i < cfg.sponsors.length; i++) {
+          const s = cfg.sponsors[i];
+          if (!s?.title || !/^https?:\/\//i.test(String(s.inviteLink || ''))) continue;
+          await db
+            .insert(globalForceJoinChannels)
+            .values({
+              title: String(s.title).slice(0, 80),
+              inviteLink: String(s.inviteLink).slice(0, 300),
+              chatId: s.chatId ? Number(s.chatId) : null,
+              checkMode: ['real_check', 'soft_once', 'soft_cooldown'].includes(s.checkMode) ? s.checkMode : 'real_check',
+              applyOn: ['all', 'manager', 'both', 'uploader', 'relay'].includes(s.applyOn) ? s.applyOn : 'all',
+              cooldownHours: Math.max(1, parseFiniteInt(s.cooldownHours, 24)),
+              targetScope: s.targetScope === 'selected' ? 'selected' : 'all',
+              targetBotIds: Array.isArray(s.targetBotIds) ? s.targetBotIds.map(Number).filter((n) => n > 0) : [],
+              targetImpressions: Math.max(0, parseFiniteInt(s.targetImpressions, 0)),
+              startsAt: s.startsAt ? parseFiniteInt(s.startsAt, 0) || null : null,
+              endsAt: s.endsAt ? parseFiniteInt(s.endsAt, 0) || null : null,
+              isActive: s.isActive !== false,
+              sortOrder: i,
+              updatedAt: new Date(),
+            })
+            .run();
+          importedSponsors++;
+        }
+      }
+
+      if (Array.isArray(cfg.admins)) {
+        for (const a of cfg.admins) {
+          const uid = Number(a?.userId);
+          if (!Number.isSafeInteger(uid) || uid <= 0 || adminManager.isSuperAdmin(uid)) continue;
+          await adminManager.upsertAdmin({
+            userId: uid,
+            role: a.role === 'superadmin' ? 'superadmin' : 'admin',
+            label: a.label || '',
+            permissions: Array.isArray(a.permissions) ? a.permissions : ['dashboard.view'],
+            addedBy: callerId,
+          });
+          importedAdmins++;
+        }
+      }
+
+      await logAdminAction({
+        adminUserId: callerId,
+        action: 'config.import',
+        targetType: 'system',
+        details: { importedSettings, importedSponsors, importedAdmins },
+      });
+
+      return {
+        ok: true,
+        importedSettings,
+        importedSponsors,
+        importedAdmins,
+        settings: await platformSettingsService.getAll(),
+      };
     }
 
     case 'listAdmins': {
@@ -961,6 +1457,13 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
         permissions: Array.isArray(payload.permissions) ? payload.permissions : ['dashboard.view'],
         addedBy: callerId,
       });
+      await logAdminAction({
+        adminUserId: callerId,
+        action: 'admin.upsert',
+        targetType: 'admin',
+        targetId: uid,
+        details: { label: payload.label || '' },
+      });
       const rows = await db.select().from(platformAdmins).orderBy(desc(platformAdmins.createdAt)).all();
       return { items: rows };
     }
@@ -974,6 +1477,12 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
         throw new EndpointError('Valid positive userId required', { code: 'INVALID_INPUT' });
       }
       await adminManager.removeAdmin(uid);
+      await logAdminAction({
+        adminUserId: callerId,
+        action: 'admin.remove',
+        targetType: 'admin',
+        targetId: uid,
+      });
       return { removed: uid };
     }
 
@@ -1006,6 +1515,12 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
     case 'updateSettings': {
       await requirePerm(callerId, 'settings.manage');
       const updated = await platformSettingsService.setMany(payload);
+      await logAdminAction({
+        adminUserId: callerId,
+        action: 'settings.update',
+        targetType: 'settings',
+        details: { keys: Object.keys(payload || {}).slice(0, 20) },
+      });
       return { settings: updated };
     }
 
@@ -1057,13 +1572,16 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
       const tablesToWipe = [
         scheduledDeletions,
         botCleanups,
+        broadcastTemplates,
         broadcastJobs,
+        adminAuditLogs,
         globalForceJoinMembers,
         globalForceJoinLogs,
         globalForceJoinChannels,
         botForceJoinMembers,
         botForceJoinChannels,
         botFileVaultMessages,
+        botFilePurchases,
         botBatches,
         botFiles,
         botVaultChannels,

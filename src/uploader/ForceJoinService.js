@@ -1,6 +1,7 @@
 import { db, api } from 'sdk';
 import { eq, and, asc, sql } from 'sdk/db';
 import {
+  chats,
   botAdmins,
   botForceJoinChannels,
   botForceJoinMembers,
@@ -120,6 +121,20 @@ export class ForceJoinService {
     const nowSec = Math.floor(Date.now() / 1000);
     const cacheTtl = Math.max(10, Number(platformSettings.globalForceJoinCacheTtl ?? 180));
 
+    // Active VIP users bypass Global Sponsor Force-Join when enabled
+    if (platformSettings.vipEnabled && platformSettings.vipSkipSponsor !== false) {
+      try {
+        const vipRow = await db
+          .select({ vipUntil: chats.vipUntil })
+          .from(chats)
+          .where(eq(chats.chatId, Number(userId)))
+          .get();
+        if (vipRow?.vipUntil && Number(vipRow.vipUntil) > nowSec) {
+          return { passed: true, channels: [] };
+        }
+      } catch {}
+    }
+
     const activeSponsors = await db
       .select()
       .from(globalForceJoinChannels)
@@ -129,6 +144,12 @@ export class ForceJoinService {
 
     const applicable = activeSponsors.filter((ch) => {
       if (!matchesRole(ch.applyOn || 'both', role)) return false;
+      if (ch.startsAt && Number(ch.startsAt) > 0 && nowSec < Number(ch.startsAt)) {
+        return false;
+      }
+      if (ch.endsAt && Number(ch.endsAt) > 0 && nowSec > Number(ch.endsAt)) {
+        return false;
+      }
       if (ch.targetImpressions > 0 && (ch.currentImpressions || 0) >= ch.targetImpressions) {
         return false;
       }

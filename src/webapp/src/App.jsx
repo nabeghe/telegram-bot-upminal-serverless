@@ -9,6 +9,8 @@ import {
   Activity as ActivityIcon,
   Send,
   AlertTriangle,
+  TrendingUp,
+  ClipboardList,
 } from 'lucide-react';
 import { callAdminApi } from './api/client.js';
 import { LABELS } from './i18n/labels.js';
@@ -23,6 +25,23 @@ import { BotsView } from './views/BotsView.jsx';
 import { UsersView } from './views/UsersView.jsx';
 import { AdminsView } from './views/AdminsView.jsx';
 import { SettingsView } from './views/SettingsView.jsx';
+import { AnalyticsView } from './views/AnalyticsView.jsx';
+import { AuditView } from './views/AuditView.jsx';
+import { downloadCsv, downloadJson } from './utils/exportFile.js';
+
+function toDatetimeLocalValue(unixSec) {
+  if (!unixSec || Number(unixSec) <= 0) return '';
+  const d = new Date(Number(unixSec) * 1000);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function parseDatetimeLocalSec(str) {
+  if (!str) return null;
+  const ms = new Date(str).getTime();
+  return Number.isFinite(ms) && ms > 0 ? Math.floor(ms / 1000) : null;
+}
 
 export default function App() {
   const [lang, setLang] = useState('fa');
@@ -35,6 +54,11 @@ export default function App() {
 
   const [admin, setAdmin] = useState(null);
   const [stats, setStats] = useState(null);
+  const [analytics, setAnalytics] = useState(null);
+  const [analyticsDays, setAnalyticsDays] = useState(7);
+  const [auditData, setAuditData] = useState({ items: [], total: 0, page: 0, pageSize: 20 });
+  const [auditMeta, setAuditMeta] = useState({ page: 0, actionFilter: '' });
+  const [broadcastTemplates, setBroadcastTemplates] = useState([]);
   const [monitor, setMonitor] = useState(null);
   const [settings, setSettings] = useState({});
   const [sponsors, setSponsors] = useState([]);
@@ -68,6 +92,7 @@ export default function App() {
     disablePreview: true,
     disableNotification: false,
     protectContent: false,
+    scheduledAtInput: '',
   });
   const [resetStep, setResetStep] = useState(0);
   const [resetForm, setResetForm] = useState({ confirmPhrase: '', password: '' });
@@ -87,6 +112,8 @@ export default function App() {
     cooldownHours: 24,
     targetScope: 'all',
     targetImpressions: 0,
+    startsAtInput: '',
+    endsAtInput: '',
     isActive: true,
   };
 
@@ -187,14 +214,30 @@ export default function App() {
           const d = await callAdminApi('getDashboard');
           if (reqId !== requestSeqRef.current) return;
           setStats(d.stats);
+        } else if (activeTab === 'analytics') {
+          const d = await callAdminApi('getAnalytics', { days: analyticsDays });
+          if (reqId !== requestSeqRef.current) return;
+          setAnalytics(d);
+        } else if (activeTab === 'audit') {
+          const d = await callAdminApi('listAuditLogs', {
+            page: auditMeta.page,
+            pageSize: 20,
+            actionFilter: auditMeta.actionFilter,
+          });
+          if (reqId !== requestSeqRef.current) return;
+          setAuditData(d);
         } else if (activeTab === 'monitor') {
           const d = await callAdminApi('getBackgroundMonitor');
           if (reqId !== requestSeqRef.current) return;
           setMonitor(d);
         } else if (activeTab === 'broadcast') {
-          const d = await callAdminApi('listBroadcastTargets');
+          const [d, tplRes] = await Promise.all([
+            callAdminApi('listBroadcastTargets'),
+            callAdminApi('listBroadcastTemplates').catch(() => ({ items: [] })),
+          ]);
           if (reqId !== requestSeqRef.current) return;
           setBroadcastData(d);
+          setBroadcastTemplates(tplRes.items || []);
         } else if (activeTab === 'sponsor') {
           const d = await callAdminApi('listSponsorChannels');
           if (reqId !== requestSeqRef.current) return;
@@ -232,7 +275,7 @@ export default function App() {
         if (reqId === requestSeqRef.current) setRefreshing(false);
       }
     },
-    [botsMeta.q, botsMeta.page, usersMeta.q, usersMeta.page, notify],
+    [botsMeta.q, botsMeta.page, usersMeta.q, usersMeta.page, analyticsDays, auditMeta.page, auditMeta.actionFilter, notify],
   );
 
   useEffect(() => {
@@ -313,7 +356,13 @@ export default function App() {
   const handleAddSponsor = async (e) => {
     e.preventDefault();
     try {
-      const payload = { ...sponsorForm };
+      const payload = {
+        ...sponsorForm,
+        startsAt: parseDatetimeLocalSec(sponsorForm.startsAtInput),
+        endsAt: parseDatetimeLocalSec(sponsorForm.endsAtInput),
+      };
+      delete payload.startsAtInput;
+      delete payload.endsAtInput;
       if (!payload.id) delete payload.id;
       const res = await callAdminApi('upsertSponsorChannel', payload);
       setSponsors(res.items || []);
@@ -336,6 +385,8 @@ export default function App() {
       targetScope: ch.targetScope || 'all',
       targetBotIds: Array.isArray(ch.targetBotIds) ? ch.targetBotIds : [],
       targetImpressions: ch.targetImpressions || 0,
+      startsAtInput: toDatetimeLocalValue(ch.startsAt),
+      endsAtInput: toDatetimeLocalValue(ch.endsAt),
       isActive: ch.isActive !== false,
       sortOrder: ch.sortOrder,
     });
@@ -511,7 +562,104 @@ export default function App() {
       protectContent: broadcastForm.protectContent,
       captionOverride: broadcastForm.captionOverride,
     },
+    scheduledAt: parseDatetimeLocalSec(broadcastForm.scheduledAtInput),
   });
+
+  const handleSaveTemplate = async (name) => {
+    try {
+      const res = await callAdminApi('saveBroadcastTemplate', {
+        name,
+        mode: broadcastForm.mode,
+        text: broadcastForm.text,
+        sourceChatId: broadcastForm.sourceChatId,
+        sourceMessageId: broadcastForm.sourceMessageId,
+        options: {
+          buttons: broadcastForm.buttons,
+          disablePreview: broadcastForm.disablePreview,
+          disableNotification: broadcastForm.disableNotification,
+          protectContent: broadcastForm.protectContent,
+          captionOverride: broadcastForm.captionOverride,
+        },
+      });
+      setBroadcastTemplates(res.items || []);
+      notify('✅');
+    } catch (err) {
+      notify(err.message);
+    }
+  };
+
+  const handleDeleteTemplate = async (id) => {
+    try {
+      await callAdminApi('deleteBroadcastTemplate', { id });
+      setBroadcastTemplates((prev) => prev.filter((x) => x.id !== id));
+      notify('✅');
+    } catch (err) {
+      notify(err.message);
+    }
+  };
+
+  const handleInspectUser = async (chatId) => {
+    try {
+      return await callAdminApi('getUserDetails', { chatId });
+    } catch (err) {
+      notify(err.message);
+      return null;
+    }
+  };
+
+  const handleSendDirectMessage = async (chatId, text) => {
+    try {
+      await callAdminApi('sendDirectMessage', { chatId, text });
+      notify('✅');
+    } catch (err) {
+      notify(err.message);
+    }
+  };
+
+  const handleInspectBot = async (botId) => {
+    try {
+      return await callAdminApi('getBotDetails', { botId });
+    } catch (err) {
+      notify(err.message);
+      return null;
+    }
+  };
+
+  const handleExportReport = async (type, format = 'csv') => {
+    try {
+      const res = await callAdminApi('exportReport', { type });
+      const stamp = new Date().toISOString().slice(0, 10);
+      if (format === 'json') {
+        downloadJson(res.rows || [], `upminal-${type}-${stamp}.json`);
+      } else {
+        downloadCsv(res.rows || [], `upminal-${type}-${stamp}.csv`);
+      }
+      notify('✅');
+    } catch (err) {
+      notify(err.message);
+    }
+  };
+
+  const handleExportConfig = async () => {
+    try {
+      const cfg = await callAdminApi('exportConfig');
+      const stamp = new Date().toISOString().slice(0, 10);
+      downloadJson(cfg, `upminal-config-${stamp}.json`);
+      notify('✅');
+    } catch (err) {
+      notify(err.message);
+    }
+  };
+
+  const handleImportConfig = async (configObj) => {
+    try {
+      const res = await callAdminApi('importConfig', { config: configObj });
+      if (res.settings) setSettings(res.settings);
+      notify('✅');
+    } catch (err) {
+      notify(err.message);
+    }
+  };
 
   const handlePreviewBroadcast = async () => {
     try {
@@ -531,6 +679,7 @@ export default function App() {
         text: '',
         sourceMessageId: '',
         captionOverride: '',
+        scheduledAtInput: '',
       }));
       notify('🚀 Broadcast queued');
       loadTabData('broadcast');
@@ -656,6 +805,15 @@ export default function App() {
           inHub: false,
         },
         {
+          id: 'analytics',
+          group: 'overview',
+          perm: 'dashboard.view',
+          label: t.tabs.analytics,
+          desc: t.cards.analyticsDesc,
+          icon: TrendingUp,
+          inHub: true,
+        },
+        {
           id: 'monitor',
           group: 'overview',
           perm: 'monitor.view',
@@ -702,6 +860,15 @@ export default function App() {
           desc: t.cards.sponsorDesc,
           icon: Megaphone,
           badge: stats ? String(stats.activeSponsors) : null,
+          inHub: true,
+        },
+        {
+          id: 'audit',
+          group: 'system',
+          perm: 'audit.view',
+          label: t.tabs.audit,
+          desc: t.cards.auditDesc,
+          icon: ClipboardList,
           inHub: true,
         },
         {
@@ -779,6 +946,27 @@ export default function App() {
         />
       )}
 
+      {tab === 'analytics' && (
+        <AnalyticsView
+          t={t}
+          analytics={analytics}
+          days={analyticsDays}
+          onChangeDays={(d) => setAnalyticsDays(d)}
+          onExportReport={handleExportReport}
+        />
+      )}
+
+      {tab === 'audit' && (
+        <AuditView
+          t={t}
+          isRtl={isRtl}
+          auditData={auditData}
+          actionFilter={auditMeta.actionFilter}
+          onActionFilterChange={(actionFilter) => setAuditMeta({ page: 0, actionFilter })}
+          onPageChange={(page) => setAuditMeta((prev) => ({ ...prev, page }))}
+        />
+      )}
+
       {tab === 'monitor' && (
         <MonitorView
           t={t}
@@ -799,6 +987,9 @@ export default function App() {
           broadcastData={broadcastData}
           broadcastForm={broadcastForm}
           setBroadcastForm={setBroadcastForm}
+          templates={broadcastTemplates}
+          onSaveTemplate={handleSaveTemplate}
+          onDeleteTemplate={handleDeleteTemplate}
           estimatedRecipients={estimatedRecipients}
           estimating={estimatingBroadcast}
           liveRefresh={broadcastLiveRefresh}
@@ -842,6 +1033,8 @@ export default function App() {
           onPageChange={(page) => setBotsMeta((prev) => ({ ...prev, page }))}
           onToggleSuspend={handleToggleBotSuspend}
           onDelete={handleDeleteBot}
+          onInspectBot={handleInspectBot}
+          onExportBots={() => handleExportReport('bots', 'csv')}
         />
       )}
 
@@ -853,10 +1046,14 @@ export default function App() {
           usersMeta={usersMeta}
           canGrantSlots={hasAdminPerm('users.slots')}
           canBan={hasAdminPerm('users.ban')}
+          canMessage={hasAdminPerm('users.message') || hasAdminPerm('broadcast.send')}
           onSearchChange={(q) => setUsersMeta((prev) => ({ ...prev, q, page: 0 }))}
           onPageChange={(page) => setUsersMeta((prev) => ({ ...prev, page }))}
           onGrantSlot={handleGrantSlot}
           onToggleBan={handleToggleUserBan}
+          onInspectUser={handleInspectUser}
+          onSendDirectMessage={handleSendDirectMessage}
+          onExportUsers={() => handleExportReport('users', 'csv')}
         />
       )}
 
@@ -881,6 +1078,8 @@ export default function App() {
           settings={settings}
           setSettings={setSettings}
           onSaveSettings={handleSaveSettings}
+          onExportConfig={handleExportConfig}
+          onImportConfig={handleImportConfig}
           resetStep={resetStep}
           setResetStep={setResetStep}
           resetForm={resetForm}

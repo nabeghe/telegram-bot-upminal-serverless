@@ -4,6 +4,7 @@ import { managedBots } from '../../tgcloud/schema.js';
 import { BotApiClient } from '../core/telegram/BotApiClient.js';
 import { platformSettingsService } from '../core/settings/PlatformSettings.js';
 import { deleteManagedBotCascade } from '../services/ManagedBotCascade.js';
+import { sendAdminAlert } from '../core/alerts/AdminAlertService.js';
 
 const LOCK_KEY = 'healthcheck:lock';
 const LAST_RUN_KEY = 'healthcheck:last_run';
@@ -169,6 +170,19 @@ export default async function checkBotsHealth(input = {}, ctx = {}) {
       const outcome = await checkSingleBot(bot, autoPurge, nowSec);
       stats.checked++;
       if (outcome in stats) stats[outcome]++;
+      if ((outcome === 'purged' || outcome === 'revoked') && settings.alertBotRevoked !== false) {
+        await sendAdminAlert({
+          key: `bot_health_${bot.botId}`,
+          title: outcome === 'purged' ? 'Managed Bot Auto-Purged' : 'Managed Bot Revoked',
+          lines: [
+            `Bot: @${bot.username} (ID: ${bot.botId})`,
+            `Owner: ${bot.ownerUserId}`,
+            `Status: ${outcome}`,
+          ],
+          cooldownSec: 21600,
+          settings,
+        });
+      }
     }
 
     if (batch && batch.length === BATCH_SIZE) {

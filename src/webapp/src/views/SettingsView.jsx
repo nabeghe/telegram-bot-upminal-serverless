@@ -1,6 +1,7 @@
-import React from 'react';
-import { AlertTriangle } from 'lucide-react';
-import { Panel, ToggleSwitch, INPUT_CLS, BTN_PRIMARY, BTN_DANGER } from '../components/ui.jsx';
+import React, { useRef, useState } from 'react';
+import { AlertTriangle, Download, Upload } from 'lucide-react';
+import { Panel, ToggleSwitch, INPUT_CLS, BTN_PRIMARY, BTN_SECONDARY, BTN_DANGER } from '../components/ui.jsx';
+import { ConfirmDialog } from '../components/ConfirmDialog.jsx';
 
 export function SettingsView({
   t,
@@ -8,12 +9,30 @@ export function SettingsView({
   settings,
   setSettings,
   onSaveSettings,
+  onExportConfig,
+  onImportConfig,
   resetStep,
   setResetStep,
   resetForm,
   setResetForm,
   onFactoryReset,
 }) {
+  const fileInputRef = useRef(null);
+  const [pendingImport, setPendingImport] = useState(null);
+
+  const handleImportFile = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      if (!parsed || typeof parsed !== 'object') return;
+      setPendingImport(parsed);
+    } catch {
+      // invalid JSON ignored
+    }
+  };
   const numericFields = [
     ['freeBotsPerUser', t.settings.freeBots, 0],
     ['extraBotStarPrice', t.settings.starPrice, 0],
@@ -50,6 +69,126 @@ export function SettingsView({
                   checked={Boolean(settings.sponsorForceJoinEnabled)}
                   onChange={(v) => setSettings({ ...settings, sponsorForceJoinEnabled: v })}
                 />
+              </div>
+            </Panel>
+
+            {/* VIP Subscription Settings */}
+            <Panel title={t.settings.vipTitle} subtitle={t.settings.vipSubtitle}>
+              <div className="space-y-3">
+                <div className="divide-y divide-slate-200/[0.1]">
+                  <ToggleSwitch
+                    label={t.settings.vipEnabled}
+                    checked={Boolean(settings.vipEnabled)}
+                    onChange={(v) => setSettings({ ...settings, vipEnabled: v })}
+                  />
+                  <ToggleSwitch
+                    label={t.settings.vipSkipSponsor}
+                    checked={settings.vipSkipSponsor !== false}
+                    onChange={(v) => setSettings({ ...settings, vipSkipSponsor: v })}
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-xs text-slate-300 mb-1">
+                      {t.settings.vipStarPrice}
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      className={`${INPUT_CLS} font-mono tabular-nums`}
+                      value={settings.vipStarPrice ?? 100}
+                      onChange={(e) =>
+                        setSettings({ ...settings, vipStarPrice: Number(e.target.value) })
+                      }
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-slate-300 mb-1">
+                      {t.settings.vipDurationDays}
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={365}
+                      className={`${INPUT_CLS} font-mono tabular-nums`}
+                      value={settings.vipDurationDays ?? 30}
+                      onChange={(e) =>
+                        setSettings({ ...settings, vipDurationDays: Number(e.target.value) })
+                      }
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-slate-300 mb-1">
+                      {t.settings.vipExtraBotSlots}
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      className={`${INPUT_CLS} font-mono tabular-nums`}
+                      value={settings.vipExtraBotSlots ?? 3}
+                      onChange={(e) =>
+                        setSettings({ ...settings, vipExtraBotSlots: Number(e.target.value) })
+                      }
+                    />
+                  </div>
+                </div>
+              </div>
+            </Panel>
+
+            {/* Smart Admin Alerts */}
+            <Panel title={t.settings.alertsTitle} subtitle={t.settings.alertsSubtitle}>
+              <div className="space-y-3">
+                <div className="divide-y divide-slate-200/[0.1]">
+                  <ToggleSwitch
+                    label={t.settings.alertsEnabled}
+                    checked={settings.alertsEnabled !== false}
+                    onChange={(v) => setSettings({ ...settings, alertsEnabled: v })}
+                  />
+                  <ToggleSwitch
+                    label={t.settings.alertBotRevoked}
+                    checked={settings.alertBotRevoked !== false}
+                    onChange={(v) => setSettings({ ...settings, alertBotRevoked: v })}
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-xs text-slate-300 mb-1">
+                      {t.settings.alertPollerStallMin}
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={1440}
+                      className={`${INPUT_CLS} font-mono tabular-nums`}
+                      value={settings.alertPollerStallMinutes ?? 3}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          alertPollerStallMinutes: Number(e.target.value),
+                        })
+                      }
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-slate-300 mb-1">
+                      {t.settings.alertDelFailThreshold}
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={10000}
+                      className={`${INPUT_CLS} font-mono tabular-nums`}
+                      value={settings.alertDeletionFailThreshold ?? 10}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          alertDeletionFailThreshold: Number(e.target.value),
+                        })
+                      }
+                    />
+                  </div>
+                </div>
               </div>
             </Panel>
 
@@ -240,6 +379,46 @@ export function SettingsView({
           </div>
         </div>
       </form>
+
+      {/* Root-SuperAdmin-Only Config Backup & Restore */}
+      {admin?.isRootSuperAdmin && (
+        <Panel title={t.settings.backupTitle} subtitle={t.settings.backupSubtitle}>
+          <div className="flex flex-wrap items-center gap-3">
+            <button type="button" onClick={onExportConfig} className={BTN_SECONDARY}>
+              <Download className="w-4 h-4" />
+              <span>{t.settings.exportConfigBtn}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className={BTN_SECONDARY}
+            >
+              <Upload className="w-4 h-4" />
+              <span>{t.settings.importConfigBtn}</span>
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="application/json,.json"
+              className="hidden"
+              onChange={handleImportFile}
+            />
+          </div>
+          <ConfirmDialog
+            open={Boolean(pendingImport)}
+            tone="warning"
+            title={t.settings.importConfirmTitle}
+            description={t.settings.importConfirmDesc}
+            confirmLabel={t.settings.importConfirmBtn}
+            cancelLabel={t.settings.cancelBtn}
+            onCancel={() => setPendingImport(null)}
+            onConfirm={async () => {
+              await onImportConfig?.(pendingImport);
+              setPendingImport(null);
+            }}
+          />
+        </Panel>
+      )}
 
       {/* Root-SuperAdmin-Only 3-Step Factory Reset Danger Zone */}
       {admin?.isRootSuperAdmin && (

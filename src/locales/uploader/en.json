@@ -88,8 +88,19 @@
     "packs_empty": "No multi-file packs created yet.",
     "pack_detail_title": "Pack #{id} Details",
     "label_pack_count": "Files in Pack",
-    "search_ask": "Paste any file/pack download link (e.g. https://t.me/...?start=f-...), its code (f-... / b-...), or numeric ID (#12):",
-    "search_not_found": "⚠️ No file or pack matched that link/code on this bot. Try another link or cancel.",
+    "search_ask": "Send any download link, code (f-... / b-...), numeric ID (#12), filename, folder name, or #tag:",
+    "search_not_found": "⚠️ No file or pack matched that query on this bot. Try another term or cancel.",
+    "search_results_title": "Search Results ({count})",
+    "label_folder": "Folder",
+    "label_tags": "Tags",
+    "label_star_price": "Stars Price",
+    "free_val": "Free",
+    "btn_edit_folder": "📂 Folder",
+    "btn_edit_tags": "🏷 Tags",
+    "btn_edit_price": "⭐️ Stars Price",
+    "ask_folder": "Send a folder name (e.g. Courses or Movies). Send 'clear' to remove the folder:",
+    "ask_tags": "Send tags separated by spaces or commas (e.g. pdf math free). Send 'clear' to remove tags:",
+    "ask_star_price": "Send the Telegram Stars (XTR) price to unlock this file/pack (0 = free, e.g. 15):",
     "edit_title": "Edit Setting",
     "confirm_delete_item": "⚠️ Are you sure you want to permanently delete this item?",
     "btn_confirm_delete": "🗑 Yes, Delete",
@@ -145,5 +156,10 @@
     "btn_publish": "✅ Save & Get Link",
     "published_title": "Published with Custom Settings!",
     "published_desc": "🔗 Your download link is ready:\n<code>{link}</code>"
+  },
+  "paid": {
+    "invoice_title": "Unlock {title}",
+    "invoice_desc": "Pay {price} Telegram Stars to permanently unlock and receive this file/pack.",
+    "invoice_label": "Unlock Content"
   }
 }

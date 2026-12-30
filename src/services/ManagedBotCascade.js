@@ -9,6 +9,7 @@ import {
   botFiles,
   botBatches,
   botFileVaultMessages,
+  botFilePurchases,
   botForceJoinChannels,
   botForceJoinMembers,
   globalForceJoinChannels,
@@ -32,21 +33,38 @@ export async function getUserBotQuota(userId, settings = null) {
   const uid = Number(userId);
   const [ownedCount, chatRow] = await Promise.all([
     db.$count(managedBots, eq(managedBots.ownerUserId, uid)),
-    db.select({ extraBotSlots: chats.extraBotSlots }).from(chats).where(eq(chats.chatId, uid)).get(),
+    db
+      .select({ extraBotSlots: chats.extraBotSlots, vipUntil: chats.vipUntil })
+      .from(chats)
+      .where(eq(chats.chatId, uid))
+      .get(),
   ]);
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const vipUntil = Math.max(0, Number(chatRow?.vipUntil || 0));
+  const isVip = Boolean(cfg.vipEnabled) && vipUntil > nowSec;
+  const vipBonusSlots = isVip ? Math.max(0, Number(cfg.vipExtraBotSlots || 0)) : 0;
 
   const freeLimit = Math.max(0, Number(cfg.freeBotsPerUser ?? cfg.maxBotsPerUser ?? 2));
   const extraSlots = Math.max(0, Number(chatRow?.extraBotSlots || 0));
   const hardCap = Math.max(0, Number(cfg.maxTotalBotsPerUser || 0));
-  const rawAllowed = freeLimit + extraSlots;
+  const rawAllowed = freeLimit + extraSlots + vipBonusSlots;
   const effectiveLimit = hardCap > 0 ? Math.min(rawAllowed, hardCap) : rawAllowed;
   const starPrice = Math.max(0, Number(cfg.extraBotStarPrice || 0));
   const canBuyMore = starPrice > 0 && (hardCap === 0 || effectiveLimit < hardCap);
+  const vipStarPrice = Math.max(0, Number(cfg.vipStarPrice || 0));
+  const vipDurationDays = Math.max(1, Number(cfg.vipDurationDays || 30));
 
   return {
     ownedCount,
     freeLimit,
     extraSlots,
+    vipBonusSlots,
+    isVip,
+    vipUntil,
+    vipEnabled: Boolean(cfg.vipEnabled),
+    vipStarPrice,
+    vipDurationDays,
     effectiveLimit,
     hardCap,
     starPrice,
@@ -79,7 +97,7 @@ export async function purgeBotDataStep(
     globalForceJoinLogs,
     botForceJoinMembers,
     botForceJoinChannels,
-    ...(preserveFiles ? [] : [botFileVaultMessages, botFiles]),
+    ...(preserveFiles ? [] : [botFileVaultMessages, botFilePurchases, botFiles]),
     botBatches,
     botVaultChannels,
     botAdmins,

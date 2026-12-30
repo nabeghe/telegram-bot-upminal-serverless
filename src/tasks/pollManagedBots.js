@@ -24,7 +24,7 @@ async function pollSingleBot(bot, platformSettings) {
     const getUpdatesParams = {
       limit: 50,
       timeout: 0,
-      allowed_updates: ['message', 'callback_query', 'my_chat_member', 'chat_member'],
+      allowed_updates: ['message', 'callback_query', 'my_chat_member', 'chat_member', 'pre_checkout_query'],
     };
     if (bot.lastUpdateId && bot.lastUpdateId > 0) {
       getUpdatesParams.offset = bot.lastUpdateId + 1;

@@ -143,6 +143,32 @@ export function SponsorView({
                 }
               />
             )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-xs text-slate-300 mb-1">{t.sponsor.startsAtLabel}</label>
+                <input
+                  type="datetime-local"
+                  dir="ltr"
+                  className={`${INPUT_CLS} font-mono text-xs`}
+                  value={sponsorForm.startsAtInput || ''}
+                  onChange={(e) =>
+                    setSponsorForm({ ...sponsorForm, startsAtInput: e.target.value })
+                  }
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-300 mb-1">{t.sponsor.endsAtLabel}</label>
+                <input
+                  type="datetime-local"
+                  dir="ltr"
+                  className={`${INPUT_CLS} font-mono text-xs`}
+                  value={sponsorForm.endsAtInput || ''}
+                  onChange={(e) =>
+                    setSponsorForm({ ...sponsorForm, endsAtInput: e.target.value })
+                  }
+                />
+              </div>
+            </div>
             <div className="flex items-center gap-2">
               <button type="submit" className={`flex-1 ${BTN_PRIMARY}`}>
                 {isEditing ? <Save className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
@@ -211,6 +237,13 @@ export function SponsorView({
                         <span>
                           {t.sponsor.impressions}: {ch.currentImpressions || 0}
                         </span>
+                        {(ch.startsAt || ch.endsAt) && (
+                          <StatusBadge tone="amber">
+                            {ch.startsAt ? new Date(ch.startsAt * 1000).toISOString().slice(0, 10) : '…'}
+                            {' → '}
+                            {ch.endsAt ? new Date(ch.endsAt * 1000).toISOString().slice(0, 10) : '∞'}
+                          </StatusBadge>
+                        )}
                         <span>
                           {t.sponsor.clicks}: {ch.currentClicks || 0}
                         </span>

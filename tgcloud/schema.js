@@ -17,6 +17,7 @@ export const chats = table('chats', {
   isBanned: boolean('is_banned').default(false),
   banReason: text('ban_reason'),
   extraBotSlots: integer('extra_bot_slots').default(0), // purchased via Telegram Stars or granted by admin
+  vipUntil: integer('vip_until').default(0), // unix seconds; > now means active VIP subscription
   lastActiveAt: integer('last_active_at', { mode: 'timestamp' }).default(sql`(unixepoch())`),
   createdAt: integer('created_at', { mode: 'timestamp' }).default(sql`(unixepoch())`),
   updatedAt: integer('updated_at', { mode: 'timestamp' }).default(sql`(unixepoch())`),
@@ -171,6 +172,9 @@ export const botFiles = table('bot_files', {
   mediaType: text('media_type').notNull(), // document, video, photo, audio, voice, animation, video_note, sticker
   fileName: text('file_name'),
   caption: text('caption'),
+  folder: text('folder'), // optional category/folder name
+  tags: json('tags'), // optional string[] tags
+  starPrice: integer('star_price').default(0), // Telegram Stars (XTR) pay-to-unlock price (0 = free)
   deleteAfterSeconds: integer('delete_after_seconds'), // null = use bot default
   protectContent: boolean('protect_content'), // null = inherit bot default; true = restrict forwarding/saving
   password: text('password'), // optional password required to unlock file
@@ -260,6 +264,8 @@ export const globalForceJoinChannels = table('global_force_join_channels', {
   targetImpressions: integer('target_impressions').default(0), // 0 = unlimited
   currentImpressions: integer('current_impressions').default(0),
   currentClicks: integer('current_clicks').default(0),
+  startsAt: integer('starts_at'), // optional campaign start (unix seconds)
+  endsAt: integer('ends_at'), // optional campaign end (unix seconds)
   isActive: boolean('is_active').default(true),
   sortOrder: integer('sort_order').default(0),
   createdAt: integer('created_at', { mode: 'timestamp' }).default(sql`(unixepoch())`),
@@ -343,6 +349,9 @@ export const botBatches = table('bot_batches', {
   uploaderUserId: integer('uploader_user_id').notNull(),
   secret: text('secret').unique().notNull(), // 'b-<random>'
   fileIds: json('file_ids'), // ordered array of bot_files.id
+  folder: text('folder'),
+  tags: json('tags'),
+  starPrice: integer('star_price').default(0), // Telegram Stars (XTR) pay-to-unlock price (0 = free)
   deleteAfterSeconds: integer('delete_after_seconds'),
   protectContent: boolean('protect_content'),
   password: text('password'),
@@ -368,7 +377,8 @@ export const broadcastJobs = table('broadcast_jobs', {
   sourceMessageId: integer('source_message_id'), // for copyMessage
   filters: json('filters'), // { chatTypes: ['private'], language: 'all'|'fa'|'en', excludeChatIds: number[] }
   options: json('options'), // { buttons: ButtonRow[], disablePreview, disableNotification, protectContent, captionOverride }
-  status: text('status').default('queued'), // 'queued' | 'running' | 'paused' | 'done' | 'cancelled' | 'failed'
+  status: text('status').default('queued'), // 'scheduled' | 'queued' | 'running' | 'paused' | 'done' | 'cancelled' | 'failed'
+  scheduledAt: integer('scheduled_at'), // optional future unix seconds for scheduled broadcasts
   totalRecipients: integer('total_recipients').default(0),
   sentCount: integer('sent_count').default(0),
   skippedCount: integer('skipped_count').default(0),
@@ -404,4 +414,54 @@ export const botCleanups = table('bot_cleanups', {
   updatedAt: integer('updated_at', { mode: 'timestamp' }).default(sql`(unixepoch())`),
 }, (t) => ({
   statusIdx: index('idx_bot_cleanups_status').on(t.status),
+}));
+
+/**
+ * 21. Platform Admin Audit Logs
+ * Records every sensitive administrative action taken via the Admin Mini App.
+ */
+export const adminAuditLogs = table('admin_audit_logs', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  adminUserId: integer('admin_user_id').notNull(),
+  action: text('action').notNull(),
+  targetType: text('target_type'), // 'user' | 'bot' | 'sponsor' | 'broadcast' | 'template' | 'admin' | 'settings' | 'system'
+  targetId: text('target_id'),
+  details: json('details'),
+  createdAt: integer('created_at', { mode: 'timestamp' }).default(sql`(unixepoch())`),
+}, (t) => ({
+  createdIdx: index('idx_audit_logs_created').on(t.createdAt),
+  adminIdx: index('idx_audit_logs_admin').on(t.adminUserId),
+}));
+
+/**
+ * 22. Reusable Broadcast Message Templates (Admin-Only)
+ */
+export const broadcastTemplates = table('broadcast_templates', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  name: text('name').notNull(),
+  mode: text('mode').default('text'), // 'text' | 'copy'
+  text: text('text').default(''),
+  sourceChatId: integer('source_chat_id'),
+  sourceMessageId: integer('source_message_id'),
+  options: json('options'), // { buttons, disablePreview, disableNotification, protectContent, captionOverride }
+  createdBy: integer('created_by').default(0),
+  createdAt: integer('created_at', { mode: 'timestamp' }).default(sql`(unixepoch())`),
+  updatedAt: integer('updated_at', { mode: 'timestamp' }).default(sql`(unixepoch())`),
+});
+
+/**
+ * 23. Paid File & Batch Unlocks via Telegram Stars (XTR) on Managed Bots
+ */
+export const botFilePurchases = table('bot_file_purchases', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  botId: integer('bot_id').notNull(),
+  targetType: text('target_type').default('file'), // 'file' | 'batch'
+  targetId: integer('target_id').notNull(),
+  buyerUserId: integer('buyer_user_id').notNull(),
+  starsPaid: integer('stars_paid').notNull(),
+  chargeId: text('charge_id').unique().notNull(),
+  createdAt: integer('created_at', { mode: 'timestamp' }).default(sql`(unixepoch())`),
+}, (t) => ({
+  unlockUnique: uniqueIndex('uidx_bot_file_purchases_unlock').on(t.botId, t.targetType, t.targetId, t.buyerUserId),
+  botIdx: index('idx_bot_file_purchases_bot').on(t.botId),
 }));
