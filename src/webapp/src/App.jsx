@@ -77,7 +77,8 @@ export default function App() {
     allPermissions: [],
   });
 
-  const [sponsorForm, setSponsorForm] = useState({
+  const EMPTY_SPONSOR_FORM = {
+    id: null,
     title: '',
     inviteLink: '',
     chatId: '',
@@ -86,7 +87,10 @@ export default function App() {
     cooldownHours: 24,
     targetScope: 'all',
     targetImpressions: 0,
-  });
+    isActive: true,
+  };
+
+  const [sponsorForm, setSponsorForm] = useState(EMPTY_SPONSOR_FORM);
 
   const [adminForm, setAdminForm] = useState({
     userId: '',
@@ -301,19 +305,42 @@ export default function App() {
   const handleAddSponsor = async (e) => {
     e.preventDefault();
     try {
-      const res = await callAdminApi('upsertSponsorChannel', sponsorForm);
+      const payload = { ...sponsorForm };
+      if (!payload.id) delete payload.id;
+      const res = await callAdminApi('upsertSponsorChannel', payload);
       setSponsors(res.items || []);
-      setSponsorForm({
-        title: '',
-        inviteLink: '',
-        chatId: '',
-        checkMode: 'real_check',
-        applyOn: 'all',
-        cooldownHours: 24,
-        targetScope: 'all',
-        targetImpressions: 0,
-      });
+      setSponsorForm(EMPTY_SPONSOR_FORM);
       notify('✅');
+    } catch (err) {
+      notify(err.message);
+    }
+  };
+
+  const handleEditSponsor = (ch) => {
+    setSponsorForm({
+      id: ch.id,
+      title: ch.title || '',
+      inviteLink: ch.inviteLink || '',
+      chatId: ch.chatId !== null && ch.chatId !== undefined ? String(ch.chatId) : '',
+      checkMode: ch.checkMode || 'real_check',
+      applyOn: ch.applyOn || 'all',
+      cooldownHours: ch.cooldownHours ?? 24,
+      targetScope: ch.targetScope || 'all',
+      targetBotIds: Array.isArray(ch.targetBotIds) ? ch.targetBotIds : [],
+      targetImpressions: ch.targetImpressions || 0,
+      isActive: ch.isActive !== false,
+      sortOrder: ch.sortOrder,
+    });
+  };
+
+  const handleCancelEditSponsor = () => {
+    setSponsorForm(EMPTY_SPONSOR_FORM);
+  };
+
+  const handleReorderSponsor = async (id, direction) => {
+    try {
+      const res = await callAdminApi('reorderSponsorChannel', { id, direction });
+      setSponsors(res.items || []);
     } catch (err) {
       notify(err.message);
     }
@@ -332,6 +359,7 @@ export default function App() {
     try {
       await callAdminApi('deleteSponsorChannel', { id });
       setSponsors((prev) => prev.filter((x) => x.id !== id));
+      if (sponsorForm.id === id) setSponsorForm(EMPTY_SPONSOR_FORM);
     } catch (err) {
       notify(err.message);
     }
@@ -748,6 +776,9 @@ export default function App() {
           sponsorForm={sponsorForm}
           setSponsorForm={setSponsorForm}
           onAddSponsor={handleAddSponsor}
+          onEditSponsor={handleEditSponsor}
+          onCancelEditSponsor={handleCancelEditSponsor}
+          onReorderSponsor={handleReorderSponsor}
           onToggleSponsor={handleToggleSponsor}
           onDeleteSponsor={handleDeleteSponsor}
           onClearGlobalCache={() => handleClearCache('global')}

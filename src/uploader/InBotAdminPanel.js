@@ -32,6 +32,7 @@ import { platformSettingsService } from '../core/settings/PlatformSettings.js';
 import { rateLimiter } from '../core/limits/RateLimiter.js';
 import { detectMedia, getMaxBatchFiles, uploadHandler } from './UploadHandler.js';
 import { fileDeliveryService } from './FileDeliveryService.js';
+import { computeReorderUpdates, nextSortOrder } from '../utils/sortOrder.js';
 
 const PAGE_SIZE = 10;
 const WIZARD_KV_TTL_SEC = 1800;
@@ -952,13 +953,38 @@ export class InBotAdminPanel {
   // ---------------------------------------------------------------------------
   // 5b. IN-BOT FORCE-JOIN MANAGEMENT
   // ---------------------------------------------------------------------------
-  async _renderForceJoinList({ bot, client, chatId, lang, messageId = null }) {
-    const channels = await db
+  _fjScopeLabel(applyOn, lang) {
+    if (applyOn === 'relay') return i18n.t('manager:force_join.btn_apply_relay', {}, lang);
+    if (applyOn === 'both') return i18n.t('manager:force_join.btn_apply_both', {}, lang);
+    return i18n.t('manager:force_join.btn_apply_uploader', {}, lang);
+  }
+
+  async _loadForceJoinChannels(botId) {
+    return db
       .select()
       .from(botForceJoinChannels)
-      .where(eq(botForceJoinChannels.botId, bot.botId))
+      .where(eq(botForceJoinChannels.botId, botId))
       .orderBy(asc(botForceJoinChannels.sortOrder), asc(botForceJoinChannels.id))
       .all();
+  }
+
+  async _reorderForceJoinChannel(botId, channelId, direction) {
+    const rows = await this._loadForceJoinChannels(botId);
+    const { moved, updates } = computeReorderUpdates(rows, channelId, direction);
+    if (moved && updates.length > 0) {
+      for (const u of updates) {
+        await db
+          .update(botForceJoinChannels)
+          .set({ sortOrder: u.sortOrder })
+          .where(and(eq(botForceJoinChannels.id, u.id), eq(botForceJoinChannels.botId, botId)))
+          .run();
+      }
+    }
+    return moved;
+  }
+
+  async _renderForceJoinList({ bot, client, chatId, lang, messageId = null }) {
+    const channels = await this._loadForceJoinChannels(bot.botId);
 
     const msgBuilder = richMessage()
       .header('📢', i18n.t('manager:force_join.title', { username: bot.username }, lang))
@@ -968,13 +994,18 @@ export class InBotAdminPanel {
     if (channels.length === 0) {
       msgBuilder.quote(i18n.t('manager:force_join.empty', {}, lang));
     } else {
-      for (const ch of channels) {
+      msgBuilder.quote(i18n.t('manager:force_join.list_hint', {}, lang));
+      for (let idx = 0; idx < channels.length; idx++) {
+        const ch = channels[idx];
         const badge = ch.isActive ? '🟢' : '⚪️';
         const scopeTag = ch.applyOn === 'both' ? '🔁' : ch.applyOn === 'relay' ? '🔀' : '📦';
         const quotaInfo = ch.mode === 'quota' ? ` (${ch.currentJoins}/${ch.targetJoins})` : '';
-        kb.button(`${badge}${scopeTag} ${ch.title}${quotaInfo}`, `adm:fj:toggle:${ch.id}`)
-          .button('🗑', `adm:fj:del:${ch.id}`, { style: 'danger' })
-          .row();
+        kb.button(`${idx + 1}. ${badge}${scopeTag} ${ch.title}${quotaInfo}`, `adm:fj:view:${ch.id}`);
+        if (channels.length > 1) {
+          if (idx > 0) kb.button('⬆️', `adm:fj:move:up:${ch.id}`);
+          if (idx < channels.length - 1) kb.button('⬇️', `adm:fj:move:down:${ch.id}`);
+        }
+        kb.row();
       }
     }
 
@@ -988,6 +1019,120 @@ export class InBotAdminPanel {
       chatId,
       messageId,
       { ...msgBuilder.build(), reply_markup: kb.buildMarkup() },
+      { botId: bot.botId },
+    );
+  }
+
+  async _renderForceJoinDetail({ bot, client, chatId, channelId, lang, messageId = null }) {
+    const channels = await this._loadForceJoinChannels(bot.botId);
+    const idx = channels.findIndex((c) => c.id === Number(channelId));
+    if (idx === -1) {
+      await this._renderForceJoinList({ bot, client, chatId, lang, messageId });
+      return;
+    }
+
+    const ch = channels[idx];
+    const modeVal =
+      ch.mode === 'quota'
+        ? i18n.t('manager:force_join.mode_quota_val', { current: ch.currentJoins || 0, target: ch.targetJoins || 0 }, lang)
+        : i18n.t('manager:force_join.mode_permanent_val', {}, lang);
+
+    const msg = richMessage()
+      .header('📢', ch.title || String(ch.chatId))
+      .card([
+        {
+          icon: ch.isActive ? '🟢' : '⚪️',
+          label: i18n.t('manager:force_join.label_status', {}, lang),
+          value: i18n.t(`core:status.${ch.isActive ? 'enabled' : 'disabled'}`, {}, lang),
+        },
+        { icon: '🆔', label: i18n.t('manager:force_join.label_chat_id', {}, lang), value: String(ch.chatId) },
+        { icon: '🔗', label: i18n.t('manager:force_join.label_link', {}, lang), value: ch.inviteLink || '-' },
+        { icon: '📍', label: i18n.t('manager:force_join.label_apply_on', {}, lang), value: this._fjScopeLabel(ch.applyOn, lang) },
+        { icon: '🎯', label: i18n.t('manager:force_join.label_mode', {}, lang), value: modeVal },
+        { icon: '🔢', label: i18n.t('manager:force_join.label_order', {}, lang), value: `#${idx + 1} / ${channels.length}` },
+      ])
+      .build();
+
+    const kb = inlineKeyboard()
+      .button(
+        ch.isActive
+          ? i18n.t('manager:force_join.btn_deactivate', {}, lang)
+          : i18n.t('manager:force_join.btn_activate', {}, lang),
+        `adm:fj:toggle:${ch.id}`,
+        { style: ch.isActive ? undefined : 'success' },
+      )
+      .row()
+      .button(i18n.t('manager:force_join.btn_edit_title', {}, lang), `adm:fj:edit:title:${ch.id}`, { style: 'primary' })
+      .button(i18n.t('manager:force_join.btn_edit_link', {}, lang), `adm:fj:edit:link:${ch.id}`, { style: 'primary' })
+      .row()
+      .button(i18n.t('manager:force_join.btn_edit_apply', {}, lang), `adm:fj:edit:apply:${ch.id}`)
+      .button(i18n.t('manager:force_join.btn_edit_mode', {}, lang), `adm:fj:edit:mode:${ch.id}`)
+      .row();
+
+    if (channels.length > 1) {
+      if (idx > 0) kb.button(i18n.t('manager:force_join.btn_move_up', {}, lang), `adm:fj:vup:${ch.id}`);
+      if (idx < channels.length - 1) kb.button(i18n.t('manager:force_join.btn_move_down', {}, lang), `adm:fj:vdown:${ch.id}`);
+      kb.row();
+    }
+
+    kb.button(i18n.t('manager:force_join.btn_remove', {}, lang), `adm:fj:del:${ch.id}`, { style: 'danger' })
+      .row()
+      .button(i18n.t('manager:force_join.btn_back_list', {}, lang), 'adm:fj:list')
+      .row();
+
+    await this._editOrSend(
+      client,
+      chatId,
+      messageId,
+      { ...msg, reply_markup: kb.buildMarkup() },
+      { botId: bot.botId },
+    );
+  }
+
+  async _renderForceJoinEditPrompt({ bot, client, chatId, state, lang, messageId = null }) {
+    const kb = inlineKeyboard();
+    let msg;
+    if (state.step === 'edit_title') {
+      msg = richMessage()
+        .header('✏️', i18n.t('manager:force_join.btn_edit_title', {}, lang))
+        .quote(i18n.t('manager:force_join.ask_title', {}, lang))
+        .build();
+    } else if (state.step === 'edit_link') {
+      msg = richMessage()
+        .header('🔗', i18n.t('manager:force_join.btn_edit_link', {}, lang))
+        .quote(i18n.t('manager:force_join.ask_link', {}, lang))
+        .build();
+    } else if (state.step === 'edit_apply_on') {
+      msg = richMessage()
+        .header('📍', i18n.t('manager:force_join.btn_edit_apply', {}, lang))
+        .quote(i18n.t('manager:force_join.ask_apply_on', {}, lang))
+        .build();
+      kb.button(i18n.t('manager:force_join.btn_apply_uploader', {}, lang), 'adm:fj:setapply:uploader', { style: 'primary' })
+        .row()
+        .button(i18n.t('manager:force_join.btn_apply_relay', {}, lang), 'adm:fj:setapply:relay')
+        .row()
+        .button(i18n.t('manager:force_join.btn_apply_both', {}, lang), 'adm:fj:setapply:both', { style: 'success' })
+        .row();
+    } else if (state.step === 'edit_mode') {
+      msg = richMessage()
+        .header('🎯', i18n.t('manager:force_join.btn_edit_mode', {}, lang))
+        .quote(i18n.t('manager:force_join.ask_mode', {}, lang))
+        .build();
+      kb.button(i18n.t('manager:force_join.btn_mode_permanent', {}, lang), 'adm:fj:setmode:permanent', { style: 'primary' })
+        .button(i18n.t('manager:force_join.btn_mode_quota', {}, lang), 'adm:fj:setmode:quota')
+        .row();
+    } else {
+      msg = richMessage()
+        .header('🎯', i18n.t('manager:force_join.btn_edit_mode', {}, lang))
+        .quote(i18n.t('manager:force_join.ask_quota', {}, lang))
+        .build();
+    }
+    kb.button(i18n.t('core:nav.cancel', {}, lang), `adm:fj:cancel_edit:${state.channelId}`, { style: 'danger' }).row();
+    await this._editOrSend(
+      client,
+      chatId,
+      messageId,
+      { ...msg, reply_markup: kb.buildMarkup() },
       { botId: bot.botId },
     );
   }
@@ -1090,8 +1235,8 @@ export class InBotAdminPanel {
     } else {
       const settings = await platformSettingsService.getAll();
       const maxFj = Number(settings.maxForceJoinPerBot || 5);
-      const currentCount = await db.$count(botForceJoinChannels, eq(botForceJoinChannels.botId, bot.botId));
-      if (currentCount >= maxFj) {
+      const currentChannels = await this._loadForceJoinChannels(bot.botId);
+      if (currentChannels.length >= maxFj) {
         await kv.delete(fjWizardKey(bot.botId, chatId)).catch(() => {});
         await this._setPending(bot.botId, chatId, null);
         await client.sendMessage({
@@ -1113,7 +1258,7 @@ export class InBotAdminPanel {
           targetJoins: Number(targetJoins || 0),
           currentJoins: 0,
           isActive: true,
-          sortOrder: 0,
+          sortOrder: nextSortOrder(currentChannels),
         })
         .run();
     }
@@ -1730,6 +1875,64 @@ export class InBotAdminPanel {
         await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
         return true;
       }
+      if (action === 'cancel_edit') {
+        const channelId = Number(parts[3]);
+        await kv.delete(fjWizardKey(bot.botId, chatId)).catch(() => {});
+        await this._setPending(bot.botId, chatId, null);
+        await this._renderForceJoinDetail({ bot, client, chatId, channelId, lang, messageId });
+        await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
+        return true;
+      }
+      if (action === 'view') {
+        const id = Number(parts[3]);
+        await kv.delete(fjWizardKey(bot.botId, chatId)).catch(() => {});
+        await this._setPending(bot.botId, chatId, null);
+        await this._renderForceJoinDetail({ bot, client, chatId, channelId: id, lang, messageId });
+        await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
+        return true;
+      }
+      if (action === 'move') {
+        const direction = parts[3];
+        const id = Number(parts[4]);
+        if (id && (direction === 'up' || direction === 'down')) {
+          await this._reorderForceJoinChannel(bot.botId, id, direction);
+        }
+        await this._renderForceJoinList({ bot, client, chatId, lang, messageId });
+        await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
+        return true;
+      }
+      if (action === 'vup' || action === 'vdown') {
+        const direction = action === 'vup' ? 'up' : 'down';
+        const id = Number(parts[3]);
+        if (id) {
+          await this._reorderForceJoinChannel(bot.botId, id, direction);
+        }
+        await this._renderForceJoinDetail({ bot, client, chatId, channelId: id, lang, messageId });
+        await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
+        return true;
+      }
+      if (action === 'edit') {
+        const field = parts[3];
+        const id = Number(parts[4]);
+        const stepMap = {
+          title: 'edit_title',
+          link: 'edit_link',
+          apply: 'edit_apply_on',
+          mode: 'edit_mode',
+        };
+        const step = stepMap[field];
+        if (!step || !id) {
+          await this._renderForceJoinList({ bot, client, chatId, lang, messageId });
+          await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
+          return true;
+        }
+        const state = { mode: 'edit', channelId: id, step };
+        await kv.set(fjWizardKey(bot.botId, chatId), state, { ttl: WIZARD_KV_TTL_SEC });
+        await this._setPending(bot.botId, chatId, 'adm:fj');
+        await this._renderForceJoinEditPrompt({ bot, client, chatId, state, lang, messageId });
+        await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
+        return true;
+      }
       if (action === 'add') {
         const settings = await platformSettingsService.getAll();
         const maxFj = Number(settings.maxForceJoinPerBot || 5);
@@ -1759,7 +1962,7 @@ export class InBotAdminPanel {
         if (row) {
           await db.update(botForceJoinChannels).set({ isActive: !row.isActive }).where(eq(botForceJoinChannels.id, id)).run();
         }
-        await this._renderForceJoinList({ bot, client, chatId, lang, messageId });
+        await this._renderForceJoinDetail({ bot, client, chatId, channelId: id, lang, messageId });
         await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
         return true;
       }
@@ -1782,7 +1985,7 @@ export class InBotAdminPanel {
         const kb = inlineKeyboard()
           .button(i18n.t('manager:force_join.btn_confirm_remove', {}, lang), `adm:fj:delok:${id}`, { style: 'danger' })
           .row()
-          .button(i18n.t('core:nav.cancel', {}, lang), 'adm:fj:list')
+          .button(i18n.t('core:nav.cancel', {}, lang), `adm:fj:view:${id}`)
           .row();
         await this._editOrSend(client, chatId, messageId, { ...msg, reply_markup: kb.buildMarkup() }, { botId: bot.botId });
         await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
@@ -1799,6 +2002,40 @@ export class InBotAdminPanel {
       const state = await kv.get(fjWizardKey(bot.botId, chatId)).catch(() => null);
       if (!state) {
         await this._renderForceJoinList({ bot, client, chatId, lang, messageId });
+        await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
+        return true;
+      }
+
+      if (action === 'setapply' && state.mode === 'edit' && state.channelId) {
+        const applyOn = parts[3];
+        if (['uploader', 'relay', 'both'].includes(applyOn)) {
+          await db
+            .update(botForceJoinChannels)
+            .set({ applyOn })
+            .where(and(eq(botForceJoinChannels.id, Number(state.channelId)), eq(botForceJoinChannels.botId, bot.botId)))
+            .run();
+        }
+        await kv.delete(fjWizardKey(bot.botId, chatId)).catch(() => {});
+        await this._setPending(bot.botId, chatId, null);
+        await this._renderForceJoinDetail({ bot, client, chatId, channelId: state.channelId, lang, messageId });
+        await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
+        return true;
+      }
+      if (action === 'setmode' && state.mode === 'edit' && state.channelId) {
+        if (parts[3] === 'permanent') {
+          await db
+            .update(botForceJoinChannels)
+            .set({ mode: 'permanent', targetJoins: 0 })
+            .where(and(eq(botForceJoinChannels.id, Number(state.channelId)), eq(botForceJoinChannels.botId, bot.botId)))
+            .run();
+          await kv.delete(fjWizardKey(bot.botId, chatId)).catch(() => {});
+          await this._setPending(bot.botId, chatId, null);
+          await this._renderForceJoinDetail({ bot, client, chatId, channelId: state.channelId, lang, messageId });
+        } else {
+          state.step = 'edit_quota';
+          await kv.set(fjWizardKey(bot.botId, chatId), state, { ttl: WIZARD_KV_TTL_SEC });
+          await this._renderForceJoinEditPrompt({ bot, client, chatId, state, lang, messageId });
+        }
         await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
         return true;
       }
@@ -2294,6 +2531,60 @@ export class InBotAdminPanel {
       }
 
       if (!text) return true;
+
+      if (state.mode === 'edit' && state.channelId) {
+        const editId = Number(state.channelId);
+        if (state.step === 'edit_title') {
+          await db
+            .update(botForceJoinChannels)
+            .set({ title: text.slice(0, 64) })
+            .where(and(eq(botForceJoinChannels.id, editId), eq(botForceJoinChannels.botId, bot.botId)))
+            .run();
+          await kv.delete(fjWizardKey(bot.botId, chatId)).catch(() => {});
+          await this._setPending(bot.botId, chatId, null);
+          await this._renderForceJoinDetail({ bot, client, chatId, channelId: editId, lang });
+          return true;
+        }
+        if (state.step === 'edit_link') {
+          const validUrl = /^https?:\/\/[^\s/$.?#][^\s]*$/i.test(text);
+          if (!validUrl) {
+            await client.sendMessage({
+              chat_id: chatId,
+              ...richMessage().text(i18n.t('core:errors.invalid_input', {}, lang)).build(),
+            });
+            return true;
+          }
+          await db
+            .update(botForceJoinChannels)
+            .set({ inviteLink: text.slice(0, 300) })
+            .where(and(eq(botForceJoinChannels.id, editId), eq(botForceJoinChannels.botId, bot.botId)))
+            .run();
+          await kv.delete(fjWizardKey(bot.botId, chatId)).catch(() => {});
+          await this._setPending(bot.botId, chatId, null);
+          await this._renderForceJoinDetail({ bot, client, chatId, channelId: editId, lang });
+          return true;
+        }
+        if (state.step === 'edit_quota') {
+          const target = Number(text);
+          if (!Number.isFinite(target) || target < 1) {
+            await client.sendMessage({
+              chat_id: chatId,
+              ...richMessage().text(i18n.t('core:errors.invalid_input', {}, lang)).build(),
+            });
+            return true;
+          }
+          await db
+            .update(botForceJoinChannels)
+            .set({ mode: 'quota', targetJoins: Math.floor(target) })
+            .where(and(eq(botForceJoinChannels.id, editId), eq(botForceJoinChannels.botId, bot.botId)))
+            .run();
+          await kv.delete(fjWizardKey(bot.botId, chatId)).catch(() => {});
+          await this._setPending(bot.botId, chatId, null);
+          await this._renderForceJoinDetail({ bot, client, chatId, channelId: editId, lang });
+          return true;
+        }
+        return true;
+      }
 
       if (state.step === 'ask_title') {
         state.title = text.slice(0, 64);

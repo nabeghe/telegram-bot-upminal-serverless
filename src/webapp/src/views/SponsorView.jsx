@@ -1,5 +1,16 @@
-import React, { useState } from 'react';
-import { Plus, Eraser, CheckCircle2, PauseCircle, Trash2 } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import {
+  Plus,
+  Save,
+  X,
+  Pencil,
+  ArrowUp,
+  ArrowDown,
+  Eraser,
+  CheckCircle2,
+  PauseCircle,
+  Trash2,
+} from 'lucide-react';
 import { Panel, StatusBadge, EmptyState, INPUT_CLS, BTN_PRIMARY } from '../components/ui.jsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.jsx';
 
@@ -9,17 +20,39 @@ export function SponsorView({
   sponsorForm,
   setSponsorForm,
   onAddSponsor,
+  onEditSponsor,
+  onCancelEditSponsor,
+  onReorderSponsor,
   onToggleSponsor,
   onDeleteSponsor,
   onClearGlobalCache,
 }) {
   const [confirmChannel, setConfirmChannel] = useState(null);
+  const [reordering, setReordering] = useState(false);
+  const formPanelRef = useRef(null);
+  const isEditing = Boolean(sponsorForm.id);
+
+  const handleStartEdit = (ch) => {
+    onEditSponsor(ch);
+    formPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  };
+
+  const handleMove = async (id, direction) => {
+    if (reordering) return;
+    setReordering(true);
+    try {
+      await onReorderSponsor(id, direction);
+    } finally {
+      setReordering(false);
+    }
+  };
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-      {/* Add Sponsor Form */}
-      <div className="lg:col-span-5">
+      {/* Add / Edit Sponsor Form */}
+      <div className="lg:col-span-5" ref={formPanelRef}>
         <Panel
-          title={t.sponsor.title}
+          title={isEditing ? t.sponsor.editTitle : t.sponsor.title}
           subtitle={t.sponsor.subtitle}
           action={
             <button
@@ -105,10 +138,22 @@ export function SponsorView({
                 }
               />
             )}
-            <button type="submit" className={`w-full ${BTN_PRIMARY}`}>
-              <Plus className="w-4 h-4" />
-              <span>{t.sponsor.save}</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button type="submit" className={`flex-1 ${BTN_PRIMARY}`}>
+                {isEditing ? <Save className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+                <span>{isEditing ? t.sponsor.saveEdit : t.sponsor.save}</span>
+              </button>
+              {isEditing && (
+                <button
+                  type="button"
+                  onClick={onCancelEditSponsor}
+                  className="h-10 px-3.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.1] text-zinc-300 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                  <span>{t.sponsor.cancelEdit}</span>
+                </button>
+              )}
+            </div>
           </form>
         </Panel>
       </div>
@@ -120,71 +165,118 @@ export function SponsorView({
             <EmptyState text={t.sponsor.empty} />
           ) : (
             <div className="space-y-2.5">
-              {sponsors.map((ch) => (
-                <div
-                  key={ch.id}
-                  className="rounded-lg bg-[#0a0a0d] border border-white/[0.07] p-3.5 flex items-center justify-between gap-3"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="font-semibold text-sm text-zinc-100 truncate">
-                        {ch.title}
-                      </span>
-                      <StatusBadge tone={ch.isActive ? 'emerald' : 'zinc'} dot>
-                        {ch.checkMode}
-                      </StatusBadge>
+              {sponsors.map((ch, idx) => {
+                const isSelected = sponsorForm.id === ch.id;
+                return (
+                  <div
+                    key={ch.id}
+                    className={`rounded-lg border p-3.5 flex items-center justify-between gap-3 transition-colors ${
+                      isSelected
+                        ? 'bg-indigo-500/[0.07] border-indigo-500/45'
+                        : 'bg-[#0a0a0d] border-white/[0.07]'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] font-mono text-zinc-500 shrink-0">
+                          #{idx + 1}
+                        </span>
+                        <span className="font-semibold text-sm text-zinc-100 truncate">
+                          {ch.title}
+                        </span>
+                        <StatusBadge tone={ch.isActive ? 'emerald' : 'zinc'} dot>
+                          {ch.checkMode}
+                        </StatusBadge>
+                      </div>
+                      <div className="text-xs text-zinc-500 truncate mt-0.5">{ch.inviteLink}</div>
+                      <div className="text-[11px] text-zinc-400 mt-2 flex flex-wrap items-center gap-2 tabular-nums">
+                        <StatusBadge tone="zinc">
+                          {ch.applyOn === 'all'
+                            ? t.sponsor.applyAll
+                            : ch.applyOn === 'manager'
+                              ? t.sponsor.applyManager
+                              : ch.applyOn === 'uploader'
+                                ? t.sponsor.applyUploader
+                                : ch.applyOn === 'relay'
+                                  ? t.sponsor.applyRelay
+                                  : t.sponsor.applyBoth}
+                        </StatusBadge>
+                        {ch.chatId && <span className="font-mono text-zinc-400">ID: {ch.chatId}</span>}
+                        <span>
+                          {t.sponsor.impressions}: {ch.currentImpressions || 0}
+                        </span>
+                        <span>
+                          {t.sponsor.clicks}: {ch.currentClicks || 0}
+                        </span>
+                      </div>
                     </div>
-                    <div className="text-xs text-zinc-500 truncate mt-0.5">{ch.inviteLink}</div>
-                    <div className="text-[11px] text-zinc-400 mt-2 flex flex-wrap items-center gap-2 tabular-nums">
-                      <StatusBadge tone="zinc">
-                        {ch.applyOn === 'all'
-                          ? t.sponsor.applyAll
-                          : ch.applyOn === 'manager'
-                            ? t.sponsor.applyManager
-                            : ch.applyOn === 'uploader'
-                              ? t.sponsor.applyUploader
-                              : ch.applyOn === 'relay'
-                                ? t.sponsor.applyRelay
-                                : t.sponsor.applyBoth}
-                      </StatusBadge>
-                      {ch.chatId && <span className="font-mono text-zinc-400">ID: {ch.chatId}</span>}
-                      <span>
-                        {t.sponsor.impressions}: {ch.currentImpressions || 0}
-                      </span>
-                      <span>
-                        {t.sponsor.clicks}: {ch.currentClicks || 0}
-                      </span>
-                    </div>
-                  </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      aria-label={ch.isActive ? t.bots.suspend : t.bots.unsuspend}
-                      onClick={() => onToggleSponsor(ch)}
-                      className={`w-9 h-9 rounded-lg border flex items-center justify-center cursor-pointer ${
-                        ch.isActive
-                          ? 'bg-emerald-500/12 border-emerald-500/25 text-emerald-400'
-                          : 'bg-white/[0.04] border-white/[0.08] text-zinc-400'
-                      }`}
-                    >
-                      {ch.isActive ? (
-                        <CheckCircle2 className="w-4 h-4" />
-                      ) : (
-                        <PauseCircle className="w-4 h-4" />
+                    <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                      {sponsors.length > 1 && (
+                        <>
+                          <button
+                            type="button"
+                            title={t.sponsor.moveUp}
+                            aria-label={t.sponsor.moveUp}
+                            disabled={idx === 0 || reordering}
+                            onClick={() => handleMove(ch.id, 'up')}
+                            className="w-8 h-8 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-zinc-300 flex items-center justify-center cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            title={t.sponsor.moveDown}
+                            aria-label={t.sponsor.moveDown}
+                            disabled={idx === sponsors.length - 1 || reordering}
+                            onClick={() => handleMove(ch.id, 'down')}
+                            className="w-8 h-8 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-zinc-300 flex items-center justify-center cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </button>
+                        </>
                       )}
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={t.bots.delete}
-                      onClick={() => setConfirmChannel(ch)}
-                      className="w-9 h-9 rounded-lg bg-red-500/12 hover:bg-red-500/20 border border-red-500/25 text-red-400 flex items-center justify-center cursor-pointer"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                      <button
+                        type="button"
+                        title={t.sponsor.edit}
+                        aria-label={t.sponsor.edit}
+                        onClick={() => handleStartEdit(ch)}
+                        className={`w-8 h-8 rounded-lg border flex items-center justify-center cursor-pointer ${
+                          isSelected
+                            ? 'bg-indigo-500/20 border-indigo-400/50 text-indigo-300'
+                            : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.08] text-zinc-300'
+                        }`}
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={ch.isActive ? t.bots.suspend : t.bots.unsuspend}
+                        onClick={() => onToggleSponsor(ch)}
+                        className={`w-8 h-8 rounded-lg border flex items-center justify-center cursor-pointer ${
+                          ch.isActive
+                            ? 'bg-emerald-500/12 border-emerald-500/25 text-emerald-400'
+                            : 'bg-white/[0.04] border-white/[0.08] text-zinc-400'
+                        }`}
+                      >
+                        {ch.isActive ? (
+                          <CheckCircle2 className="w-4 h-4" />
+                        ) : (
+                          <PauseCircle className="w-4 h-4" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={t.bots.delete}
+                        onClick={() => setConfirmChannel(ch)}
+                        className="w-8 h-8 rounded-lg bg-red-500/12 hover:bg-red-500/20 border border-red-500/25 text-red-400 flex items-center justify-center cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </Panel>

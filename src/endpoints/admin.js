@@ -26,6 +26,7 @@ import {
 import { adminManager, ALL_ADMIN_PERMISSIONS } from '../core/auth/AdminManager.js';
 import { platformSettingsService } from '../core/settings/PlatformSettings.js';
 import { deleteManagedBotCascade } from '../services/ManagedBotCascade.js';
+import { computeReorderUpdates, nextSortOrder } from '../utils/sortOrder.js';
 import { BotApiClient } from '../core/telegram/BotApiClient.js';
 import {
   normalizeBroadcastFilters,
@@ -164,7 +165,7 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
       const rows = await db
         .select()
         .from(globalForceJoinChannels)
-        .orderBy(asc(globalForceJoinChannels.sortOrder), desc(globalForceJoinChannels.id))
+        .orderBy(asc(globalForceJoinChannels.sortOrder), asc(globalForceJoinChannels.id))
         .all();
       return { items: rows };
     }
@@ -205,7 +206,10 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
         });
       }
 
-      const values = {
+      const hasExplicitSortOrder =
+        payload.sortOrder !== undefined && payload.sortOrder !== null && String(payload.sortOrder).trim() !== '';
+
+      const baseValues = {
         title: title.slice(0, 80),
         inviteLink: inviteLink.slice(0, 300),
         chatId: parsedChatId,
@@ -216,26 +220,76 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
         targetBotIds,
         targetImpressions: Math.max(0, parseFiniteInt(payload.targetImpressions, 0)),
         isActive: payload.isActive !== false,
-        sortOrder: parseFiniteInt(payload.sortOrder, 0),
         updatedAt: new Date(),
       };
 
       if (payload.id) {
+        const targetId = Number(payload.id);
+        const existing = await db
+          .select()
+          .from(globalForceJoinChannels)
+          .where(eq(globalForceJoinChannels.id, targetId))
+          .get();
+        if (!existing) {
+          throw new EndpointError('Sponsor channel not found', { code: 'NOT_FOUND' });
+        }
+        const sortOrder = hasExplicitSortOrder
+          ? parseFiniteInt(payload.sortOrder, existing.sortOrder ?? 0)
+          : (existing.sortOrder ?? 0);
         await db
           .update(globalForceJoinChannels)
-          .set(values)
-          .where(eq(globalForceJoinChannels.id, Number(payload.id)))
+          .set({ ...baseValues, sortOrder })
+          .where(eq(globalForceJoinChannels.id, targetId))
           .run();
+        if (existing.chatId !== parsedChatId || existing.checkMode !== checkMode) {
+          await db.delete(globalForceJoinMembers).where(eq(globalForceJoinMembers.channelId, targetId)).run();
+        }
       } else {
-        await db.insert(globalForceJoinChannels).values(values).run();
+        let sortOrder;
+        if (hasExplicitSortOrder) {
+          sortOrder = parseFiniteInt(payload.sortOrder, 0);
+        } else {
+          const existingRows = await db
+            .select({ sortOrder: globalForceJoinChannels.sortOrder })
+            .from(globalForceJoinChannels)
+            .all();
+          sortOrder = nextSortOrder(existingRows);
+        }
+        await db.insert(globalForceJoinChannels).values({ ...baseValues, sortOrder }).run();
       }
 
       const items = await db
         .select()
         .from(globalForceJoinChannels)
-        .orderBy(asc(globalForceJoinChannels.sortOrder), desc(globalForceJoinChannels.id))
+        .orderBy(asc(globalForceJoinChannels.sortOrder), asc(globalForceJoinChannels.id))
         .all();
       return { items };
+    }
+
+    case 'reorderSponsorChannel': {
+      await requirePerm(callerId, 'sponsor.manage');
+      const id = Number(payload.id);
+      const direction = payload.direction === 'up' || payload.direction === 'down' ? payload.direction : null;
+      if (!id || !direction) {
+        throw new EndpointError('Valid id and direction (up|down) are required', { code: 'INVALID_INPUT' });
+      }
+      const rows = await db
+        .select()
+        .from(globalForceJoinChannels)
+        .orderBy(asc(globalForceJoinChannels.sortOrder), asc(globalForceJoinChannels.id))
+        .all();
+      const { moved, ordered, updates } = computeReorderUpdates(rows, id, direction);
+      if (moved && updates.length > 0) {
+        const now = new Date();
+        for (const u of updates) {
+          await db
+            .update(globalForceJoinChannels)
+            .set({ sortOrder: u.sortOrder, updatedAt: now })
+            .where(eq(globalForceJoinChannels.id, u.id))
+            .run();
+        }
+      }
+      return { items: ordered };
     }
 
     case 'deleteSponsorChannel': {
