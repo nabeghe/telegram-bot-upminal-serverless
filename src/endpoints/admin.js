@@ -1121,12 +1121,19 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
       if (!chatId || !text) {
         throw new EndpointError('chatId and text are required', { code: 'INVALID_INPUT' });
       }
-      await api.sendMessage({
-        chat_id: chatId,
-        text: text.slice(0, 4000),
-        parse_mode: 'HTML',
-        disable_web_page_preview: true,
-      });
+      try {
+        await api.sendMessage({
+          chat_id: chatId,
+          text: text.slice(0, 4000),
+          parse_mode: 'HTML',
+          disable_web_page_preview: true,
+        });
+      } catch (err) {
+        throw new EndpointError(
+          `Failed to deliver message: ${err?.description || err?.message || 'Telegram API error'}`,
+          { code: 'DELIVERY_FAILED' },
+        );
+      }
       await logAdminAction({
         adminUserId: callerId,
         action: 'user.direct_message',
@@ -1371,6 +1378,8 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
       }
 
       if (Array.isArray(cfg.sponsors)) {
+        await db.delete(globalForceJoinMembers).run();
+        await db.delete(globalForceJoinLogs).run();
         await db.delete(globalForceJoinChannels).run();
         for (let i = 0; i < cfg.sponsors.length; i++) {
           const s = cfg.sponsors[i];

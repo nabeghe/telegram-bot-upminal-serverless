@@ -1,12 +1,17 @@
 import { fetch } from 'sdk';
 
+export function redactBotToken(str) {
+  return String(str ?? '').replace(/bot\d+:[A-Za-z0-9_-]+/gi, 'bot<REDACTED>');
+}
+
 export class ManagedBotApiError extends Error {
   constructor(method, code, description, parameters = {}) {
-    super(`Telegram API ${method} failed (${code}): ${description}`);
+    const safeDesc = redactBotToken(description);
+    super(`Telegram API ${method} failed (${code}): ${safeDesc}`);
     this.name = 'ManagedBotApiError';
     this.method = method;
     this.code = code;
-    this.description = description;
+    this.description = safeDesc;
     this.parameters = parameters || {};
   }
 }
@@ -23,11 +28,16 @@ export class BotApiClient {
 
   async call(method, params = {}) {
     const url = `${this.baseUrl}/${method}`;
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(params),
-    });
+    let res;
+    try {
+      res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(params),
+      });
+    } catch (err) {
+      throw new ManagedBotApiError(method, 0, redactBotToken(err?.message || 'Network error'));
+    }
 
     let json = null;
     try {

@@ -158,6 +158,7 @@ export class BotAdminsActivity extends Activity {
   }
 
   async onCallback(callbackQuery, ctx) {
+    const lang = ctx.lang || 'fa';
     const data = callbackQuery.data || '';
     const bot = await this._loadBot(ctx);
     if (!bot) return false;

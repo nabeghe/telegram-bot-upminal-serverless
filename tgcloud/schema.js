@@ -25,6 +25,7 @@ export const chats = table('chats', {
   statusIdx: index('idx_chats_status').on(t.status),
   bannedIdx: index('idx_chats_banned').on(t.isBanned),
   lastActiveIdx: index('idx_chats_last_active').on(t.lastActiveAt),
+  broadcastCursorIdx: index('idx_chats_broadcast_cursor').on(t.status, t.isBanned, t.id),
 }));
 
 /**
@@ -87,6 +88,7 @@ export const managedBots = table('managed_bots', {
 }, (t) => ({
   ownerIdx: index('idx_managed_bots_owner').on(t.ownerUserId),
   statusPollIdx: index('idx_managed_bots_status_poll').on(t.status, t.nextPollAt),
+  targetBotIdx: index('idx_managed_bots_target').on(t.targetBotId),
 }));
 
 /**
@@ -109,6 +111,7 @@ export const botChats = table('bot_chats', {
 }, (t) => ({
   botChatUnique: uniqueIndex('uidx_bot_chats_bot_chat').on(t.botId, t.chatId),
   botStatusIdx: index('idx_bot_chats_bot_status').on(t.botId, t.status),
+  broadcastCursorIdx: index('idx_bot_chats_broadcast_cursor').on(t.botId, t.status, t.isBanned, t.id),
 }));
 
 /**
@@ -158,6 +161,7 @@ export const botVaultChannels = table('bot_vault_channels', {
 }, (t) => ({
   botVaultUnique: uniqueIndex('uidx_bot_vaults_bot_chat').on(t.botId, t.chatId),
   botOrderIdx: index('idx_bot_vaults_bot_order').on(t.botId, t.isActive, t.sortOrder),
+  userVaultIdx: index('idx_bot_vaults_user_vault').on(t.userVaultId),
 }));
 
 /**
@@ -190,6 +194,8 @@ export const botFiles = table('bot_files', {
 }, (t) => ({
   botCreatedIdx: index('idx_bot_files_bot_created').on(t.botId, t.createdAt),
   botHealthIdx: index('idx_bot_files_bot_health').on(t.botId, t.vaultStatus),
+  botUploaderIdx: index('idx_bot_files_bot_uploader').on(t.botId, t.uploaderUserId),
+  ownerBotIdx: index('idx_bot_files_owner_bot').on(t.ownerUserId, t.botId),
 }));
 
 /**
@@ -208,6 +214,7 @@ export const botFileVaultMessages = table('bot_file_vault_messages', {
 }, (t) => ({
   fileOrderIdx: index('idx_file_vault_msgs_file').on(t.fileId, t.isHealthy, t.sortOrder),
   botIdx: index('idx_file_vault_msgs_bot').on(t.botId),
+  vaultChatIdx: index('idx_file_vault_msgs_vault_chat').on(t.vaultChatId),
 }));
 
 /**
@@ -393,6 +400,7 @@ export const broadcastJobs = table('broadcast_jobs', {
   updatedAt: integer('updated_at', { mode: 'timestamp' }).default(sql`(unixepoch())`),
 }, (t) => ({
   statusIdx: index('idx_broadcast_jobs_status').on(t.status),
+  statusSchedIdx: index('idx_broadcast_jobs_status_sched').on(t.status, t.scheduledAt),
   targetBotIdx: index('idx_broadcast_jobs_target_bot').on(t.targetBotId),
 }));
 

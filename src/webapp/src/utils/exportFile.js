@@ -20,7 +20,11 @@ export function downloadJson(data, filename) {
 
 function escapeCsvCell(val) {
   if (val === null || val === undefined) return '';
-  const str = typeof val === 'object' ? JSON.stringify(val) : String(val);
+  let str = typeof val === 'object' ? JSON.stringify(val) : String(val);
+  // Neutralize spreadsheet formula injection (DDE / Excel formula execution)
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
   if (/[",\r\n]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }

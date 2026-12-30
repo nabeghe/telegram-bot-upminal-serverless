@@ -1,5 +1,5 @@
 import { db, kv, tasks } from 'sdk';
-import { eq, and, lte, asc } from 'sdk/db';
+import { eq, and, lte, asc, inArray } from 'sdk/db';
 import { scheduledDeletions } from '../../tgcloud/schema.js';
 
 const CLEANUP_LOCK_KEY = 'deletions:cleanup:lock';
@@ -69,26 +69,27 @@ export default async function cleanupDeletions(input = {}, ctx = {}) {
       g.recordIds.push(row.id);
     }
 
-    // Claim per-(botId, chatId) inflight locks to prevent duplicate concurrent deletions
-    const claimedGroups = [];
-    for (const g of groups.values()) {
-      const inflightKey = `del:inflight:${g.botId}:${g.chatId}`;
-      const claimed = await kv.add(inflightKey, 1, { ttl: 240 }).catch(() => true);
-      if (claimed) claimedGroups.push(g);
-    }
-
-    // Pack claimed groups into multi-chat/multi-bot batches so each deleteMessages task
-    // processes up to MAX_CHATS_PER_TASK chats / MAX_MESSAGES_PER_TASK messages in parallel
+    // Claim per-(botId, chatId) inflight locks only up to dispatch capacity to avoid excessive KV calls
     const batches = [];
     let currentBatch = [];
     let currentMsgCount = 0;
+    let hasUnclaimedOverflow = false;
 
-    for (const g of claimedGroups) {
+    for (const g of groups.values()) {
       const gLen = g.messageIds.length;
-      if (
+      const wouldStartNewBatch =
         currentBatch.length > 0 &&
-        (currentBatch.length >= MAX_CHATS_PER_TASK || currentMsgCount + gLen > MAX_MESSAGES_PER_TASK)
-      ) {
+        (currentBatch.length >= MAX_CHATS_PER_TASK || currentMsgCount + gLen > MAX_MESSAGES_PER_TASK);
+      if (wouldStartNewBatch && batches.length + 1 >= MAX_DISPATCH_TASKS) {
+        hasUnclaimedOverflow = true;
+        break;
+      }
+
+      const inflightKey = `del:inflight:${g.botId}:${g.chatId}`;
+      const claimed = await kv.add(inflightKey, 1, { ttl: 240 }).catch(() => true);
+      if (!claimed) continue;
+
+      if (wouldStartNewBatch) {
         batches.push(currentBatch);
         currentBatch = [];
         currentMsgCount = 0;
@@ -105,7 +106,7 @@ export default async function cleanupDeletions(input = {}, ctx = {}) {
     for (let i = 0; i < batches.length; i++) {
       const batch = batches[i];
       if (dispatched >= MAX_DISPATCH_TASKS) {
-        // Release inflight locks for undispatched overflow groups so the next chained run picks them up
+        hasUnclaimedOverflow = true;
         for (const g of batch) {
           await kv.delete(`del:inflight:${g.botId}:${g.chatId}`).catch(() => {});
         }
@@ -122,7 +123,7 @@ export default async function cleanupDeletions(input = {}, ctx = {}) {
     }
 
     const hasBacklog =
-      batches.length > MAX_DISPATCH_TASKS || (due.length === QUERY_LIMIT && dispatched > 0);
+      hasUnclaimedOverflow || batches.length > MAX_DISPATCH_TASKS || (due.length === QUERY_LIMIT && dispatched > 0);
     let chained = false;
 
     if (hasBacklog && depth < MAX_CHAIN_DEPTH) {
@@ -138,6 +139,25 @@ export default async function cleanupDeletions(input = {}, ctx = {}) {
       } catch (err) {
         console.warn('cleanupDeletions self-chain enqueue failed:', err?.message || err);
       }
+    }
+
+    // Bounded retention prune on top-level cron runs: purge old done/failed rows (>14d) to prevent unbounded growth
+    if (depth === 0 && !hasBacklog) {
+      try {
+        const cutoffSec = nowSec - 14 * 86400;
+        const staleRows = await db
+          .select({ id: scheduledDeletions.id })
+          .from(scheduledDeletions)
+          .where(and(inArray(scheduledDeletions.status, ['done', 'failed']), lte(scheduledDeletions.deleteAt, cutoffSec)))
+          .limit(500)
+          .all();
+        if (staleRows && staleRows.length > 0) {
+          await db
+            .delete(scheduledDeletions)
+            .where(inArray(scheduledDeletions.id, staleRows.map((r) => r.id)))
+            .run();
+        }
+      } catch {}
     }
 
     try {

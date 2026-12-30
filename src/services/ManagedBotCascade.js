@@ -92,12 +92,14 @@ export async function purgeBotDataStep(
   const budget = Math.max(limit, Math.floor(maxRows));
   let processed = 0;
 
+  const canPreserve = Boolean(preserveFiles && ownerUserId);
   const deleteTables = [
     scheduledDeletions,
     globalForceJoinLogs,
     botForceJoinMembers,
     botForceJoinChannels,
-    ...(preserveFiles ? [] : [botFileVaultMessages, botFilePurchases, botFiles]),
+    botFilePurchases,
+    ...(canPreserve ? [] : [botFileVaultMessages, botFiles]),
     botBatches,
     botVaultChannels,
     botAdmins,
@@ -105,7 +107,7 @@ export async function purgeBotDataStep(
   ];
 
   // If preserving files for cross-bot migration, detach them in bounded chunks
-  if (preserveFiles && ownerUserId) {
+  if (canPreserve) {
     while (processed < budget) {
       const remaining = Math.min(limit, budget - processed);
       const rows = await db
@@ -255,7 +257,7 @@ export async function deleteManagedBotCascade(
     .where(
       and(
         eq(broadcastJobs.targetBotId, id),
-        inArray(broadcastJobs.status, ['queued', 'running', 'paused']),
+        inArray(broadcastJobs.status, ['scheduled', 'queued', 'running', 'paused']),
       ),
     )
     .run();

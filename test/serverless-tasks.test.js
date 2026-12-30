@@ -62,12 +62,12 @@ describe('Serverless Background Tasks (Watchdog, 24h Cap, Batch Deletion & Self-
       .filter(([name]) => name === 'runBroadcast')
       .map(([, payload]) => payload.jobId);
 
-    expect(recoveredIds).toEqual([3, 4, 5, 6, 7]);
-    expect(tasks.enqueue.mock.calls.length).toBeLessThanOrEqual(6);
+    expect(recoveredIds).toEqual([3, 4, 5, 6]);
+    expect(tasks.enqueue.mock.calls.length).toBeLessThanOrEqual(5);
 
     const hbCall = kv.set.mock.calls.find(([key]) => key === 'watchdog:heartbeat');
     expect(hbCall).toBeTruthy();
-    expect(hbCall[1].broadcastsRecovered).toBe(5);
+    expect(hbCall[1].broadcastsRecovered).toBe(4);
   });
 
   it('runBroadcast clamps 429 retry_after delay to 86400s (24h Telegram Serverless limit)', async () => {
@@ -156,9 +156,9 @@ describe('Serverless Background Tasks (Watchdog, 24h Cap, Batch Deletion & Self-
     expect(chainCalls[0][1]).toEqual({ chain: true, depth: 1 });
     expect(chainCalls[0][2]).toEqual({ delay: 2 });
 
-    // Undispatched overflow chats must have their inflight locks released
-    const releasedInflight = kv.delete.mock.calls.filter(([k]) => String(k).startsWith('del:inflight:'));
-    expect(releasedInflight.length).toBeGreaterThan(0);
+    // Overflow chats beyond the 7-batch cap are NOT locked in KV (avoiding redundant kv.add/kv.delete roundtrips)
+    const claimedInflight = kv.add.mock.calls.filter(([k]) => String(k).startsWith('del:inflight:'));
+    expect(claimedInflight.length).toBeLessThanOrEqual(70);
   });
 
   it('deleteMessages processes multi-bot/multi-chat items in parallel, caches bot tokens, releases inflight locks, and caps 429 retry to 86400s', async () => {

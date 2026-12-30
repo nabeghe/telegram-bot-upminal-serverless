@@ -2,6 +2,7 @@ import { db } from 'sdk';
 import { eq, and } from 'sdk/db';
 import { managedBots, botChats } from '../../tgcloud/schema.js';
 import { BotApiClient } from '../core/telegram/BotApiClient.js';
+import { adminManager } from '../core/auth/AdminManager.js';
 import { rateLimiter } from '../core/limits/RateLimiter.js';
 import { richMessage, inlineKeyboard } from '../core/ui/RichMessage.js';
 import { i18n } from '../core/i18n/I18n.js';
@@ -30,6 +31,24 @@ export class RelayHandler {
     const userName = [from?.first_name, from?.last_name].filter(Boolean).join(' ') || from?.username || String(chatId);
     const lang = resolveManagedBotLang({ bot, botSettings, telegramUser: from });
     const text = (message.text || '').trim();
+
+    if (platformSettings?.maintenanceMode && !(await adminManager.isAdmin(userId))) {
+      const maintText = lang === 'fa' ? platformSettings.maintenanceMessageFa : platformSettings.maintenanceMessageEn;
+      await client.sendMessage({
+        chat_id: chatId,
+        ...richMessage().quote(maintText || i18n.t('core:errors.maintenance', {}, lang)).build(),
+      });
+      return;
+    }
+
+    const relayUserRow = await this._upsertRelayChat(bot, message.chat, from, lang);
+    if (relayUserRow?.isBanned && userId !== Number(bot.ownerUserId)) {
+      await client.sendMessage({
+        chat_id: chatId,
+        ...richMessage().quote(i18n.t('core:errors.banned', {}, lang)).build(),
+      });
+      return;
+    }
 
     if (userId !== Number(bot.ownerUserId)) {
       const rl = await rateLimiter.check(`relay:${bot.botId}`, userId, platformSettings?.rateLimitPerMinute || 30);
@@ -112,6 +131,47 @@ export class RelayHandler {
     });
   }
 
+  async _upsertRelayChat(bot, chat, from, lang) {
+    const botId = Number(bot.botId);
+    const chatId = Number(chat?.id || from?.id || 0);
+    if (!chatId) return null;
+    const name = [from?.first_name, from?.last_name].filter(Boolean).join(' ') || from?.username || String(chatId);
+    const username = from?.username || null;
+    const existing = await db
+      .select()
+      .from(botChats)
+      .where(and(eq(botChats.botId, botId), eq(botChats.chatId, chatId)))
+      .get();
+    if (existing) {
+      try {
+        await db
+          .update(botChats)
+          .set({ name, username, status: 'active', lastActiveAt: new Date(), updatedAt: new Date() })
+          .where(eq(botChats.id, existing.id))
+          .run();
+      } catch {}
+      return existing;
+    }
+    try {
+      await db
+        .insert(botChats)
+        .values({
+          botId,
+          chatId,
+          type: 'private',
+          username,
+          name,
+          languageCode: lang,
+          status: 'active',
+          isBanned: false,
+          lastActiveAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .run();
+    } catch {}
+    return { isBanned: false };
+  }
+
   async _resolveTarget(bot) {
     if (!bot.targetBotId) return null;
     if (Number(bot.targetBotId) === Number(bot.botId)) return null;
@@ -144,6 +204,26 @@ export class RelayHandler {
       String(userId);
     const lang = resolveManagedBotLang({ bot, botSettings, telegramUser: callbackQuery.from });
     const payload = data.slice(7);
+
+    if (platformSettings?.maintenanceMode && !(await adminManager.isAdmin(userId))) {
+      const maintText = lang === 'fa' ? platformSettings.maintenanceMessageFa : platformSettings.maintenanceMessageEn;
+      await client.answerCallbackQuery({
+        callback_query_id: callbackQuery.id,
+        text: (maintText || i18n.t('core:errors.maintenance', {}, lang)).slice(0, 190),
+        show_alert: true,
+      });
+      return;
+    }
+
+    const relayUserRow = await this._upsertRelayChat(bot, callbackQuery.message?.chat, callbackQuery.from, lang);
+    if (relayUserRow?.isBanned && userId !== Number(bot.ownerUserId)) {
+      await client.answerCallbackQuery({
+        callback_query_id: callbackQuery.id,
+        text: i18n.t('core:errors.banned', {}, lang),
+        show_alert: true,
+      });
+      return;
+    }
 
     if (userId !== Number(bot.ownerUserId)) {
       const rl = await rateLimiter.check(`relay:${bot.botId}`, userId, platformSettings?.rateLimitPerMinute || 30);

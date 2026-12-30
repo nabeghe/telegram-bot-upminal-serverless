@@ -73,6 +73,41 @@ export class FileDeliveryService {
       return { delivered: false, reason: 'LIMIT_REACHED' };
     }
 
+    // Atomically reserve a download slot when maxDownloads is enforced to prevent TOCTOU races
+    let reservedSlot = false;
+    if (file.maxDownloads && file.maxDownloads > 0) {
+      try {
+        const res = await db
+          .update(botFiles)
+          .set({ downloadCount: sql`${botFiles.downloadCount} + 1` })
+          .where(and(eq(botFiles.id, file.id), sql`${botFiles.downloadCount} < ${file.maxDownloads}`))
+          .returning({ id: botFiles.id });
+        if (Array.isArray(res) && res.length === 0) {
+          await client.sendMessage({
+            chat_id: chatId,
+            ...richMessage().quote(i18n.t('uploader:file_limit_reached', {}, lang)).build(),
+          });
+          return { delivered: false, reason: 'LIMIT_REACHED' };
+        }
+        reservedSlot = true;
+      } catch {
+        // Fallback for mock DBs without returning() support
+        reservedSlot = false;
+      }
+    }
+
+    const releaseReservedSlot = async () => {
+      if (!reservedSlot) return;
+      reservedSlot = false;
+      try {
+        await db
+          .update(botFiles)
+          .set({ downloadCount: sql`MAX(0, ${botFiles.downloadCount} - 1)` })
+          .where(eq(botFiles.id, file.id))
+          .run();
+      } catch {}
+    };
+
     const copies = await db
       .select()
       .from(botFileVaultMessages)
@@ -117,6 +152,7 @@ export class FileDeliveryService {
         break;
       } catch (err) {
         if (isRecipientOrRateError(err)) {
+          await releaseReservedSlot();
           return { delivered: false, reason: err?.code === 429 ? 'RATE_LIMITED' : 'BLOCKED' };
         }
         failedCount++;
@@ -130,6 +166,7 @@ export class FileDeliveryService {
     }
 
     if (!sentFileMsgId) {
+      await releaseReservedSlot();
       const nowSec = Math.floor(Date.now() / 1000);
       await db
         .update(botFiles)
@@ -177,7 +214,7 @@ export class FileDeliveryService {
     await db
       .update(botFiles)
       .set({
-        downloadCount: sql`${botFiles.downloadCount} + 1`,
+        ...(reservedSlot ? {} : { downloadCount: sql`${botFiles.downloadCount} + 1` }),
         vaultStatus,
         lastVaultError: failedCount > 0 ? String(lastError).slice(0, 250) : null,
         updatedAt: new Date(),
@@ -282,9 +319,47 @@ export class FileDeliveryService {
       return { delivered: false, reason: 'EMPTY' };
     }
 
+    let reservedBatchSlot = false;
+    if (batch.maxDownloads && batch.maxDownloads > 0) {
+      try {
+        const res = await db
+          .update(botBatches)
+          .set({ downloadCount: sql`${botBatches.downloadCount} + 1` })
+          .where(and(eq(botBatches.id, batch.id), sql`${botBatches.downloadCount} < ${batch.maxDownloads}`))
+          .returning({ id: botBatches.id });
+        if (Array.isArray(res) && res.length === 0) {
+          await client.sendMessage({
+            chat_id: chatId,
+            ...richMessage().quote(i18n.t('uploader:file_limit_reached', {}, lang)).build(),
+          });
+          return { delivered: false, reason: 'LIMIT_REACHED' };
+        }
+        reservedBatchSlot = true;
+      } catch {
+        reservedBatchSlot = false;
+      }
+    }
+
+    const releaseBatchSlot = async () => {
+      if (!reservedBatchSlot) return;
+      reservedBatchSlot = false;
+      try {
+        await db
+          .update(botBatches)
+          .set({ downloadCount: sql`MAX(0, ${botBatches.downloadCount} - 1)` })
+          .where(eq(botBatches.id, batch.id))
+          .run();
+      } catch {}
+    };
+
     const sentMessageIds = [];
-    for (const fid of fileIds) {
-      const file = await db.select().from(botFiles).where(eq(botFiles.id, Number(fid))).get();
+    let abortedByRecipientOrRate = false;
+    outerLoop: for (const fid of fileIds) {
+      const file = await db
+        .select()
+        .from(botFiles)
+        .where(and(eq(botFiles.id, Number(fid)), eq(botFiles.botId, bot.botId)))
+        .get();
       if (!file || !file.isActive) continue;
 
       const copies = await db
@@ -301,6 +376,8 @@ export class FileDeliveryService {
             ? Boolean(batch.protectContent)
             : Boolean(botSettings.protectContent ?? false);
 
+      let sentThisFile = false;
+      let lastFileErr = null;
       for (const copy of copies) {
         try {
           const copyParams = {
@@ -313,6 +390,7 @@ export class FileDeliveryService {
           const res = await client.copyMessage(copyParams);
           if (res?.message_id) {
             sentMessageIds.push(res.message_id);
+            sentThisFile = true;
             if (!copy.isHealthy || copy.sortOrder !== 0) {
               await db
                 .update(botFileVaultMessages)
@@ -329,31 +407,49 @@ export class FileDeliveryService {
           }
         } catch (err) {
           if (isRecipientOrRateError(err)) {
-            break;
+            abortedByRecipientOrRate = true;
+            break outerLoop;
           }
-          const errDesc = String(err?.description || err?.message || 'Copy failed').slice(0, 250);
+          lastFileErr = String(err?.description || err?.message || 'Copy failed').slice(0, 250);
           await db
             .update(botFileVaultMessages)
-            .set({ isHealthy: false, lastError: errDesc })
+            .set({ isHealthy: false, lastError: lastFileErr })
             .where(eq(botFileVaultMessages.id, copy.id))
             .run();
         }
       }
+
+      if (!sentThisFile && !abortedByRecipientOrRate && copies.length > 0) {
+        await db
+          .update(botFiles)
+          .set({
+            vaultStatus: 'unavailable',
+            lastVaultError: lastFileErr || 'No vault copies',
+            updatedAt: new Date(),
+          })
+          .where(eq(botFiles.id, file.id))
+          .run();
+      }
     }
 
     if (sentMessageIds.length === 0) {
-      await client.sendMessage({
-        chat_id: chatId,
-        ...richMessage().quote(i18n.t('uploader:file_unavailable', {}, lang)).build(),
-      });
-      return { delivered: false, reason: 'UNAVAILABLE' };
+      await releaseBatchSlot();
+      if (!abortedByRecipientOrRate) {
+        await client.sendMessage({
+          chat_id: chatId,
+          ...richMessage().quote(i18n.t('uploader:file_unavailable', {}, lang)).build(),
+        });
+      }
+      return { delivered: false, reason: abortedByRecipientOrRate ? 'RATE_LIMITED' : 'UNAVAILABLE' };
     }
 
-    await db
-      .update(botBatches)
-      .set({ downloadCount: sql`${botBatches.downloadCount} + 1` })
-      .where(eq(botBatches.id, batch.id))
-      .run();
+    if (!reservedBatchSlot) {
+      await db
+        .update(botBatches)
+        .set({ downloadCount: sql`${botBatches.downloadCount} + 1` })
+        .where(eq(botBatches.id, batch.id))
+        .run();
+    }
 
     const deleteSec =
       batch.deleteAfterSeconds !== null && batch.deleteAfterSeconds !== undefined

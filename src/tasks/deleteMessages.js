@@ -1,7 +1,7 @@
 import { db, kv, tasks } from 'sdk';
 import { eq } from 'sdk/db';
 import { managedBots, scheduledDeletions } from '../../tgcloud/schema.js';
-import { BotApiClient } from '../core/telegram/BotApiClient.js';
+import { BotApiClient, redactBotToken } from '../core/telegram/BotApiClient.js';
 
 const MAX_DELAY_SECONDS = 86400;
 
@@ -102,8 +102,11 @@ export default async function deleteMessages(input = {}, ctx = {}) {
                   .where(eq(scheduledDeletions.id, rid))
                   .run();
               }
-            } else if (code === 429) {
-              const retryAfter = Math.max(1, Math.min(MAX_DELAY_SECONDS, Math.floor(Number(err?.parameters?.retry_after || 5))));
+            } else if (code === 429 || code >= 500 || code === 0) {
+              const retryAfter =
+                code === 429
+                  ? Math.max(1, Math.min(MAX_DELAY_SECONDS, Math.floor(Number(err?.parameters?.retry_after || 5))))
+                  : 10;
               let canRetry = true;
               if (rid) {
                 const row = await db.select().from(scheduledDeletions).where(eq(scheduledDeletions.id, rid)).get();
@@ -117,7 +120,7 @@ export default async function deleteMessages(input = {}, ctx = {}) {
                     .set({
                       attempts: nextAttempts,
                       status: 'failed',
-                      lastError: `429 max retries (${maxAttempts}) exceeded`,
+                      lastError: `${code} max retries (${maxAttempts}) exceeded`,
                     })
                     .where(eq(scheduledDeletions.id, rid))
                     .run();
@@ -126,7 +129,7 @@ export default async function deleteMessages(input = {}, ctx = {}) {
                     .update(scheduledDeletions)
                     .set({
                       attempts: nextAttempts,
-                      lastError: `429 retry_after=${retryAfter}s`,
+                      lastError: `${code} retry_after=${retryAfter}s`,
                     })
                     .where(eq(scheduledDeletions.id, rid))
                     .run();
@@ -137,12 +140,21 @@ export default async function deleteMessages(input = {}, ctx = {}) {
                 retryMessageIds.push(mid);
                 retryRecordIds.push(rid);
               }
+              // On 429 rate-limit, stop hammering Telegram for remaining messages in this chat and defer them
+              if (code === 429) {
+                for (let j = i + 1; j < messageIds.length; j++) {
+                  retryMessageIds.push(Number(messageIds[j]));
+                  retryRecordIds.push(recordIds[j] ? Number(recordIds[j]) : null);
+                }
+                if (retryAfter > maxRetryAfter) maxRetryAfter = retryAfter;
+                break;
+              }
             } else {
               totalFailed++;
               if (rid) {
                 await db
                   .update(scheduledDeletions)
-                  .set({ status: 'failed', lastError: String(err?.description || err?.message || 'Error').slice(0, 200) })
+                  .set({ status: 'failed', lastError: redactBotToken(err?.description || err?.message || 'Error').slice(0, 200) })
                   .where(eq(scheduledDeletions.id, rid))
                   .run();
               }
@@ -151,7 +163,7 @@ export default async function deleteMessages(input = {}, ctx = {}) {
         }
 
         if (retryMessageIds.length > 0) {
-          retryItems.push({ botId, chatId, messageIds: retryMessageIds, recordIds: retryRecordIds });
+          retryItems.push({ botId, chatId, messageIds: retryMessageIds, recordIds: retryRecordIds, hasInflightLock: false });
         }
       } finally {
         // Release inflight lock ONLY when acquired by cleanupDeletions

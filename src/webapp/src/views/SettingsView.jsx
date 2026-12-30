@@ -19,18 +19,23 @@ export function SettingsView({
 }) {
   const fileInputRef = useRef(null);
   const [pendingImport, setPendingImport] = useState(null);
+  const [importError, setImportError] = useState('');
 
   const handleImportFile = async (e) => {
     const file = e.target.files?.[0];
     e.target.value = '';
+    setImportError('');
     if (!file) return;
     try {
       const text = await file.text();
       const parsed = JSON.parse(text);
-      if (!parsed || typeof parsed !== 'object') return;
+      if (!parsed || typeof parsed !== 'object') {
+        setImportError(t.settings?.invalidJson || 'Invalid JSON config file.');
+        return;
+      }
       setPendingImport(parsed);
     } catch {
-      // invalid JSON ignored
+      setImportError(t.settings?.invalidJson || 'Invalid JSON config file.');
     }
   };
   const numericFields = [
@@ -404,6 +409,9 @@ export function SettingsView({
               onChange={handleImportFile}
             />
           </div>
+          {importError && (
+            <div className="text-xs text-red-400 font-medium">{importError}</div>
+          )}
           <ConfirmDialog
             open={Boolean(pendingImport)}
             tone="warning"

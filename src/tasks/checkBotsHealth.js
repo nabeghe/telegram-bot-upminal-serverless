@@ -12,7 +12,7 @@ const LOCK_TTL_SEC = 60;
 // Keep batch size <= 6 so worst-case enqueues (6 cleanupBotData + 1 self-chain = 7) stay <= 10
 const BATCH_SIZE = 6;
 
-const DEFINITIVE_GONE_CODES = new Set([400, 401, 403, 404]);
+const DEFINITIVE_GONE_CODES = new Set([400, 403, 404]);
 
 async function checkSingleBot(bot, autoPurge, nowSec) {
   const client = new BotApiClient(bot.token);
@@ -135,6 +135,11 @@ export default async function checkBotsHealth(input = {}, ctx = {}) {
     }
     const lastRun = await kv.get(LAST_RUN_KEY);
     if (lastRun?.at && nowSec - Number(lastRun.at) < intervalHours * 3600) {
+      return;
+    }
+    // Offload heavy health-check batches off the serialized cron lane so pollerWatchdog isn't delayed
+    if (ctx?.task?.schedule && !input.run) {
+      await tasks.enqueue(ctx?.task?.name || 'checkBotsHealth', { cursorId: 0, run: true });
       return;
     }
   }

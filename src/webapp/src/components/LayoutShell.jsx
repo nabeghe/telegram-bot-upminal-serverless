@@ -325,10 +325,10 @@ export function LayoutShell({
                 <Menu className="w-5 h-5" />
               </button>
 
-              {tab !== 'dashboard' && (
+              {tab !== (menuSections[0]?.id || 'dashboard') && (
                 <button
                   type="button"
-                  onClick={() => handleNavigate('dashboard')}
+                  onClick={() => handleNavigate(menuSections[0]?.id || 'dashboard')}
                   aria-label={t.backHome}
                   className="lg:hidden w-10 h-10 rounded-xl bg-[#222834] hover:bg-[#2a3140] border border-slate-200/[0.15] text-slate-100 flex items-center justify-center shrink-0"
                 >

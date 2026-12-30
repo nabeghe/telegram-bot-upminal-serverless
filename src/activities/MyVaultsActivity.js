@@ -67,6 +67,19 @@ export class MyVaultsActivity extends Activity {
 
       for (let i = 0; i < slice.length; i += 1) {
         const v = slice[i];
+        if (Number(this.state.confirmDeleteId) === Number(v.id)) {
+          const confirmKb = inlineKeyboard()
+            .button(i18n.t('core:nav.confirm', {}, lang), `mv:del_ok:${v.id}`, { style: 'danger' })
+            .button(i18n.t('core:nav.cancel', {}, lang), 'mv:del_cancel')
+            .row();
+          return {
+            ...richMessage()
+              .header('⚠️', i18n.t('manager:my_vaults.title', {}, lang))
+              .quote(`${v.title || v.chatId} (${v.chatId})`)
+              .build(),
+            keyboard: confirmKb.buildRows(),
+          };
+        }
         const links = linksByChat.get(Number(v.chatId)) || [];
         const linkedNames = links
           .map((l) => botMap.get(Number(l.botId)))
@@ -125,7 +138,13 @@ export class MyVaultsActivity extends Activity {
       return true;
     }
 
-    if (data.startsWith('mv:del:')) {
+    if (data === 'mv:del_cancel') {
+      await ctx.navigation.updateState(ctx.chatId, { confirmDeleteId: null });
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
+
+    if (data.startsWith('mv:del_ok:')) {
       const id = Number(data.split(':')[2]);
       const v = await db
         .select()
@@ -144,6 +163,14 @@ export class MyVaultsActivity extends Activity {
           text: i18n.t('manager:my_vaults.removed_ok', { title: v.title || v.chatId }, lang).slice(0, 200),
         });
       }
+      await ctx.navigation.updateState(ctx.chatId, { confirmDeleteId: null });
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
+
+    if (data.startsWith('mv:del:')) {
+      const id = Number(data.split(':')[2]);
+      await ctx.navigation.updateState(ctx.chatId, { confirmDeleteId: id });
       await ctx.navigation.rerender(ctx.chatId, ctx);
       return true;
     }

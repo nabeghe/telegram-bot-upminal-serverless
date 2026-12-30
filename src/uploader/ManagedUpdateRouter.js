@@ -1,16 +1,16 @@
-import { db } from 'sdk';
-import { eq, and, desc } from 'sdk/db';
+import { db, kv } from 'sdk';
+import { eq, and, desc, sql } from 'sdk/db';
 import {
   managedBots,
   botChats,
-  botAdmins,
   botFiles,
   botBatches,
   botFilePurchases,
   botForceJoinChannels,
   botForceJoinMembers,
 } from '../../tgcloud/schema.js';
-import { BotApiClient } from '../core/telegram/BotApiClient.js';
+import { BotApiClient, redactBotToken } from '../core/telegram/BotApiClient.js';
+import { adminManager } from '../core/auth/AdminManager.js';
 import { normalizeLang, i18n } from '../core/i18n/I18n.js';
 import { richMessage, inlineKeyboard } from '../core/ui/RichMessage.js';
 import { rateLimiter } from '../core/limits/RateLimiter.js';
@@ -68,7 +68,7 @@ export class ManagedUpdateRouter {
         try {
           await this._handleMediaGroupMessages(bot, botSettings, platformSettings, client, grouped);
         } catch (err) {
-          lastUpdateError = String(err?.description || err?.message || 'Media group handler error').slice(0, 250);
+          lastUpdateError = redactBotToken(err?.description || err?.message || 'Media group handler error').slice(0, 250);
           console.error(`Managed bot ${bot.botId} media_group ${groupId} error:`, lastUpdateError);
         }
 
@@ -83,7 +83,7 @@ export class ManagedUpdateRouter {
         await this.processUpdate(bot, upd, platformSettings);
         if (upd.update_id > maxUpdateId) maxUpdateId = upd.update_id;
       } catch (err) {
-        lastUpdateError = String(err?.description || err?.message || 'Update handler error').slice(0, 250);
+        lastUpdateError = redactBotToken(err?.description || err?.message || 'Update handler error').slice(0, 250);
         console.error(`Managed bot ${bot.botId} update ${upd.update_id} error:`, lastUpdateError);
         if (upd.update_id > maxUpdateId) maxUpdateId = upd.update_id;
       }
@@ -105,6 +105,15 @@ export class ManagedUpdateRouter {
       await client.sendMessage({
         chat_id: chatId,
         ...richMessage().quote(i18n.t('uploader:banned', {}, lang)).build(),
+      });
+      return;
+    }
+
+    if (platformSettings?.maintenanceMode && !(await adminManager.isAdmin(userId))) {
+      const maintText = lang === 'fa' ? platformSettings.maintenanceMessageFa : platformSettings.maintenanceMessageEn;
+      await client.sendMessage({
+        chat_id: chatId,
+        ...richMessage().quote(maintText || i18n.t('core:errors.maintenance', {}, lang)).build(),
       });
       return;
     }
@@ -179,7 +188,7 @@ export class ManagedUpdateRouter {
     }
 
     if (update.pre_checkout_query) {
-      await this._handlePreCheckoutQuery(bot, client, update.pre_checkout_query);
+      await this._handlePreCheckoutQuery(bot, platformSettings, client, update.pre_checkout_query);
       return;
     }
 
@@ -193,7 +202,7 @@ export class ManagedUpdateRouter {
     }
   }
 
-  async _handlePreCheckoutQuery(bot, client, query) {
+  async _handlePreCheckoutQuery(bot, platformSettings, client, query) {
     if (!query?.id) return;
     const reject = async (msg) => {
       try {
@@ -205,11 +214,40 @@ export class ManagedUpdateRouter {
       } catch {}
     };
 
+    const buyerId = Number(query.from?.id || 0);
+    if (!buyerId) {
+      await reject('Invalid buyer.');
+      return;
+    }
+
+    const rl = await rateLimiter.check(`precheckout:${bot.botId}`, buyerId, 15);
+    if (!rl.allowed) {
+      await reject('Too many checkout attempts. Please wait a moment.');
+      return;
+    }
+
+    if (platformSettings?.maintenanceMode && !(await adminManager.isAdmin(buyerId))) {
+      await reject('Platform is currently under maintenance. Please try again later.');
+      return;
+    }
+
     const payload = String(query.invoice_payload || '');
     const m = payload.match(/^unlock:(file|batch):(\d+)$/);
     if (!m || query.currency !== 'XTR') {
       await reject('Invalid invoice payload.');
       return;
+    }
+
+    if (buyerId !== Number(bot.ownerUserId)) {
+      const buyerRow = await db
+        .select({ isBanned: botChats.isBanned })
+        .from(botChats)
+        .where(and(eq(botChats.botId, bot.botId), eq(botChats.chatId, buyerId)))
+        .get();
+      if (buyerRow?.isBanned) {
+        await reject('Your account is restricted on this bot.');
+        return;
+      }
     }
 
     const targetType = m[1];
@@ -222,8 +260,34 @@ export class ManagedUpdateRouter {
       .get();
 
     const price = Math.max(0, Number(item?.starPrice || 0));
+    const nowSec = Math.floor(Date.now() / 1000);
     if (!item || !item.isActive || price <= 0 || Number(query.total_amount) !== price) {
       await reject('This item is no longer available or price changed.');
+      return;
+    }
+    if (item.expiresAt && item.expiresAt > 0 && nowSec > item.expiresAt) {
+      await reject('This link has expired.');
+      return;
+    }
+    if (item.maxDownloads && item.maxDownloads > 0 && (item.downloadCount || 0) >= item.maxDownloads) {
+      await reject('Download limit for this item has been reached.');
+      return;
+    }
+
+    const alreadyPaid = await db
+      .select({ id: botFilePurchases.id })
+      .from(botFilePurchases)
+      .where(
+        and(
+          eq(botFilePurchases.botId, bot.botId),
+          eq(botFilePurchases.targetType, targetType),
+          eq(botFilePurchases.targetId, targetId),
+          eq(botFilePurchases.buyerUserId, buyerId),
+        ),
+      )
+      .get();
+    if (alreadyPaid) {
+      await reject('You have already unlocked this item. Open the link again.');
       return;
     }
 
@@ -302,16 +366,6 @@ export class ManagedUpdateRouter {
     }
 
     return { botId, chatId, name, username, isBanned: false, pendingPayload: null, lang: initialLang };
-  }
-
-  async _canUpload(bot, userId) {
-    if (Number(userId) === Number(bot.ownerUserId)) return true;
-    const row = await db
-      .select()
-      .from(botAdmins)
-      .where(and(eq(botAdmins.botId, bot.botId), eq(botAdmins.userId, Number(userId))))
-      .get();
-    return Boolean(row && row.canUpload);
   }
 
   async _sendUnlockInvoice({ client, chatId, targetType, targetId, price, title, lang }) {
@@ -398,25 +452,34 @@ export class ManagedUpdateRouter {
       return;
     }
 
+    if (platformSettings?.maintenanceMode && !(await adminManager.isAdmin(userId))) {
+      const maintText = lang === 'fa' ? platformSettings.maintenanceMessageFa : platformSettings.maintenanceMessageEn;
+      await client.sendMessage({
+        chat_id: chatId,
+        ...richMessage().quote(maintText || i18n.t('core:errors.maintenance', {}, lang)).build(),
+      });
+      return;
+    }
+
     const access = await resolveBotAdminAccess(bot, userId);
     const canUpload = hasBotPerm(access, 'upload');
 
-    // Rate limit non-admin regular users via sdk/cache
-    if (!access.isActive) {
-      const rl = await rateLimiter.check(`bot:${bot.botId}`, userId, platformSettings?.rateLimitPerMinute ?? 25);
-      if (!rl.allowed) {
-        await client.sendMessage({
-          chat_id: chatId,
-          ...richMessage().quote(i18n.t('core:errors.rate_limited', {}, lang)).build(),
-        });
-        return;
-      }
+    // Rate limit regular users strictly, and apply a high safety cap for bot admins/owners to prevent flood bans
+    const baseLimit = platformSettings?.rateLimitPerMinute ?? 25;
+    const effectiveLimit = access.isActive ? Math.max(120, baseLimit * 4) : baseLimit;
+    const rl = await rateLimiter.check(`bot:${bot.botId}`, userId, effectiveLimit);
+    if (!rl.allowed) {
+      await client.sendMessage({
+        chat_id: chatId,
+        ...richMessage().quote(i18n.t('core:errors.rate_limited', {}, lang)).build(),
+      });
+      return;
     }
 
     const text = (message.text || '').trim();
 
     // 0. `/start` always takes precedence (deep-link retrieval OR reset to Admin Panel / Welcome)
-    if (text.startsWith('/start')) {
+    if (/^\/start(?:@\S+)?(?:\s|$)/i.test(text)) {
       const payload = text.split(/\s+/)[1] || '';
       if (/^[fb]-[A-Za-z0-9_-]{4,48}$/.test(payload)) {
         await this._deliverWithForceJoin({
@@ -440,6 +503,8 @@ export class ManagedUpdateRouter {
           .set({ pendingPayload: null, updatedAt: new Date() })
           .where(and(eq(botChats.botId, bot.botId), eq(botChats.chatId, chatId)))
           .run();
+        await kv.delete(`wiz:${bot.botId}:${chatId}`).catch(() => {});
+        await kv.delete(`fj_wiz:${bot.botId}:${chatId}`).catch(() => {});
       }
 
       if (access.isActive) {
@@ -533,6 +598,19 @@ export class ManagedUpdateRouter {
 
     // 2.5 Pending file/batch password entry (`pwd:<secret>`)
     if (text && userRow.pendingPayload?.startsWith('pwd:')) {
+      if (text === '/cancel') {
+        await db
+          .update(botChats)
+          .set({ pendingPayload: null, updatedAt: new Date() })
+          .where(and(eq(botChats.botId, bot.botId), eq(botChats.chatId, chatId)))
+          .run();
+        await client.sendMessage({
+          chat_id: chatId,
+          ...richMessage().quote(i18n.t('core:nav.cancel', {}, lang)).build(),
+        });
+        return;
+      }
+
       const secret = userRow.pendingPayload.slice(4);
       const isBatch = secret.startsWith('b-');
       const item = isBatch
@@ -560,15 +638,32 @@ export class ManagedUpdateRouter {
         return;
       }
 
-      if (item.password && text !== item.password) {
+      const pwdFailKey = `pwd_fail:${bot.botId}:${userId}:${secret}`;
+      const prevFails = Number((await kv.get(pwdFailKey).catch(() => 0)) || 0);
+      if (prevFails >= 5) {
         await client.sendMessage({
           chat_id: chatId,
-          ...richMessage().quote(i18n.t('uploader:password_wrong', {}, lang)).build(),
+          ...richMessage().quote(i18n.t('core:errors.rate_limited', {}, lang)).build(),
         });
         return;
       }
 
-      // Password matched! Clear pending state, try deleting the user's password message for privacy, and deliver
+      if (item.password && text !== item.password) {
+        await kv.set(pwdFailKey, prevFails + 1, { ttl: 900 }).catch(() => {});
+        const cancelKb = inlineKeyboard()
+          .button(i18n.t('core:nav.cancel', {}, lang), 'pwd:cancel', { style: 'danger' })
+          .row();
+        await client.sendMessage({
+          chat_id: chatId,
+          ...richMessage().quote(i18n.t('uploader:password_wrong', {}, lang)).build(),
+          reply_markup: cancelKb.buildMarkup(),
+        });
+        return;
+      }
+
+      await kv.delete(pwdFailKey).catch(() => {});
+
+      // Password matched! Clear pending state, delete user's password message for privacy
       await db
         .update(botChats)
         .set({ pendingPayload: null, updatedAt: new Date() })
@@ -577,6 +672,68 @@ export class ManagedUpdateRouter {
       try {
         await client.deleteMessage({ chat_id: chatId, message_id: message.message_id });
       } catch {}
+
+      // Re-verify Force-Join (in case user left channels while at password prompt)
+      const fjCheck = await forceJoinService.checkAll({
+        bot,
+        botSettings,
+        platformSettings,
+        client,
+        userId,
+        role: 'uploader',
+        isConfirmClick: false,
+      });
+      if (!fjCheck.passed) {
+        await db
+          .update(botChats)
+          .set({ pendingPayload: secret, updatedAt: new Date() })
+          .where(and(eq(botChats.botId, bot.botId), eq(botChats.chatId, chatId)))
+          .run();
+        const prompt = forceJoinService.buildPromptPayload({
+          type: fjCheck.type,
+          channels: fjCheck.channels,
+          secret,
+          userName: userRow.name,
+          bot,
+          botSettings,
+          platformSettings,
+          lang,
+        });
+        await client.sendMessage({ chat_id: chatId, ...prompt });
+        return;
+      }
+
+      // Enforce Pay-to-Unlock Stars paywall even after password unlock
+      const nowSec = Math.floor(Date.now() / 1000);
+      const itemExpired = item.expiresAt && item.expiresAt > 0 && nowSec > item.expiresAt;
+      const itemLimitHit = item.maxDownloads && item.maxDownloads > 0 && (item.downloadCount || 0) >= item.maxDownloads;
+      if (Number(item.starPrice || 0) > 0 && !itemExpired && !itemLimitHit && !access?.isActive) {
+        const targetType = isBatch ? 'batch' : 'file';
+        const paid = await db
+          .select({ id: botFilePurchases.id })
+          .from(botFilePurchases)
+          .where(
+            and(
+              eq(botFilePurchases.botId, bot.botId),
+              eq(botFilePurchases.targetType, targetType),
+              eq(botFilePurchases.targetId, item.id),
+              eq(botFilePurchases.buyerUserId, Number(userId)),
+            ),
+          )
+          .get();
+        if (!paid) {
+          await this._sendUnlockInvoice({
+            client,
+            chatId,
+            targetType,
+            targetId: item.id,
+            price: Number(item.starPrice),
+            title: isBatch ? (item.folder || `#${item.id}`) : (item.fileName || `#${item.id}`),
+            lang,
+          });
+          return;
+        }
+      }
 
       if (isBatch) {
         await fileDeliveryService.deliverBatch({ bot, botSettings, client, chatId, secret, lang });
@@ -616,21 +773,42 @@ export class ManagedUpdateRouter {
       return;
     }
 
+    if (platformSettings?.maintenanceMode && !(await adminManager.isAdmin(callbackQuery.from.id))) {
+      const maintText = lang === 'fa' ? platformSettings.maintenanceMessageFa : platformSettings.maintenanceMessageEn;
+      await client.answerCallbackQuery({
+        callback_query_id: callbackQuery.id,
+        text: (maintText || i18n.t('core:errors.maintenance', {}, lang)).slice(0, 190),
+        show_alert: true,
+      });
+      return;
+    }
+
     const callerAccess = await resolveBotAdminAccess(bot, callbackQuery.from.id);
-    if (!callerAccess.isActive) {
-      const rl = await rateLimiter.check(
-        `bot:${bot.botId}`,
-        callbackQuery.from.id,
-        platformSettings?.rateLimitPerMinute ?? 25,
-      );
-      if (!rl.allowed) {
-        await client.answerCallbackQuery({
-          callback_query_id: callbackQuery.id,
-          text: i18n.t('core:errors.rate_limited', {}, lang),
-          show_alert: true,
-        });
-        return;
+    const cbBaseLimit = platformSettings?.rateLimitPerMinute ?? 25;
+    const cbLimit = callerAccess.isActive ? Math.max(120, cbBaseLimit * 4) : cbBaseLimit;
+    const rl = await rateLimiter.check(`bot:${bot.botId}`, callbackQuery.from.id, cbLimit);
+    if (!rl.allowed) {
+      await client.answerCallbackQuery({
+        callback_query_id: callbackQuery.id,
+        text: i18n.t('core:errors.rate_limited', {}, lang),
+        show_alert: true,
+      });
+      return;
+    }
+
+    if (data === 'pwd:cancel') {
+      await db
+        .update(botChats)
+        .set({ pendingPayload: null, updatedAt: new Date() })
+        .where(and(eq(botChats.botId, bot.botId), eq(botChats.chatId, chat.id)))
+        .run();
+      if (callbackQuery.message?.message_id) {
+        try {
+          await client.deleteMessage({ chat_id: chat.id, message_id: callbackQuery.message.message_id });
+        } catch {}
       }
+      await client.answerCallbackQuery({ callback_query_id: callbackQuery.id, text: i18n.t('core:nav.cancel', {}, lang) });
+      return;
     }
 
     if (data.startsWith('adm:')) {
@@ -889,9 +1067,13 @@ export class ManagedUpdateRouter {
           .where(and(eq(botChats.botId, bot.botId), eq(botChats.chatId, chatId)))
           .run();
 
+        const cancelKb = inlineKeyboard()
+          .button(i18n.t('core:nav.cancel', {}, lang), 'pwd:cancel', { style: 'danger' })
+          .row();
         await client.sendMessage({
           chat_id: chatId,
           ...richMessage().quote(i18n.t('uploader:password_prompt', {}, lang), { raw: true }).build(),
+          reply_markup: cancelKb.buildMarkup(),
         });
         return true;
       }
@@ -899,7 +1081,7 @@ export class ManagedUpdateRouter {
       // Pay-to-Unlock with Telegram Stars (non-admins)
       if (batch && batch.isActive && Number(batch.starPrice || 0) > 0 && !batchExpired && !batchLimitHit) {
         const access = await resolveBotAdminAccess(bot, userId);
-        if (!access) {
+        if (!access?.isActive) {
           const paid = await db
             .select({ id: botFilePurchases.id })
             .from(botFilePurchases)
@@ -953,9 +1135,13 @@ export class ManagedUpdateRouter {
         .where(and(eq(botChats.botId, bot.botId), eq(botChats.chatId, chatId)))
         .run();
 
+      const cancelKb = inlineKeyboard()
+        .button(i18n.t('core:nav.cancel', {}, lang), 'pwd:cancel', { style: 'danger' })
+        .row();
       await client.sendMessage({
         chat_id: chatId,
         ...richMessage().quote(i18n.t('uploader:password_prompt', {}, lang), { raw: true }).build(),
+        reply_markup: cancelKb.buildMarkup(),
       });
       return true;
     }
@@ -963,7 +1149,7 @@ export class ManagedUpdateRouter {
     // Pay-to-Unlock with Telegram Stars (non-admins)
     if (file && file.isActive && Number(file.starPrice || 0) > 0 && !fileExpired && !fileLimitHit) {
       const access = await resolveBotAdminAccess(bot, userId);
-      if (!access) {
+      if (!access?.isActive) {
         const paid = await db
           .select({ id: botFilePurchases.id })
           .from(botFilePurchases)
@@ -1205,6 +1391,7 @@ export class ManagedUpdateRouter {
 
     const isNowMember = status === 'member' || status === 'administrator' || status === 'creator';
     const shouldCountQuota = isNowMember && ch.mode === 'quota' && !existingMember?.counted;
+    let didMarkCounted = false;
 
     if (existingMember) {
       await db
@@ -1216,9 +1403,10 @@ export class ManagedUpdateRouter {
         })
         .where(eq(botForceJoinMembers.id, existingMember.id))
         .run();
+      didMarkCounted = shouldCountQuota;
     } else {
       try {
-        await db
+        const ins = await db
           .insert(botForceJoinMembers)
           .values({
             channelId: ch.id,
@@ -1228,18 +1416,22 @@ export class ManagedUpdateRouter {
             counted: shouldCountQuota,
             checkedAt: nowSec,
           })
+          .onConflictDoNothing()
           .run();
+        if (shouldCountQuota && (!ins || ins.rowsAffected === undefined || ins.rowsAffected > 0)) {
+          didMarkCounted = true;
+        }
       } catch {}
     }
 
-    if (shouldCountQuota) {
-      const nextJoins = Number(ch.currentJoins || 0) + 1;
-      const reachedTarget = ch.targetJoins > 0 && nextJoins >= ch.targetJoins;
+    if (didMarkCounted) {
       await db
         .update(botForceJoinChannels)
         .set({
-          currentJoins: nextJoins,
-          isActive: reachedTarget ? false : ch.isActive,
+          currentJoins: sql`${botForceJoinChannels.currentJoins} + 1`,
+          isActive: ch.targetJoins > 0
+            ? sql`CASE WHEN ${botForceJoinChannels.currentJoins} + 1 >= ${ch.targetJoins} THEN 0 ELSE ${botForceJoinChannels.isActive} END`
+            : ch.isActive,
         })
         .where(eq(botForceJoinChannels.id, ch.id))
         .run();

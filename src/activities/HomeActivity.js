@@ -64,7 +64,34 @@ export function buildSupportReplyPayload(settings, lang = 'fa') {
   return payload;
 }
 
-export function buildHomeReplyKeyboard({ lang = 'fa', isAdmin = false, canCreate = true, settings = null } = {}) {
+export function getVipButtonLabel(settings, lang = 'fa', isVip = false) {
+  const price = Math.max(0, Number(settings?.vipStarPrice || 0));
+  if (!settings?.vipEnabled || price <= 0) return null;
+  const days = Math.max(1, Number(settings?.vipDurationDays || 30));
+  return i18n.t(isVip ? 'manager:vip.btn_extend' : 'manager:vip.btn_buy', { price, days }, lang);
+}
+
+export async function sendVipInvoice({ chatId, userId, settings, lang = 'fa' }) {
+  const price = Math.max(0, Number(settings?.vipStarPrice || 0));
+  const days = Math.max(1, Number(settings?.vipDurationDays || 30));
+  if (!settings?.vipEnabled || price <= 0) return false;
+  await api.sendInvoice({
+    chat_id: chatId,
+    title: i18n.t('manager:vip.invoice_title', { days }, lang),
+    description: i18n.t(
+      'manager:vip.invoice_desc',
+      { days, slots: Number(settings.vipExtraBotSlots || 0) },
+      lang,
+    ),
+    payload: `vip_sub:${userId}:${days}`,
+    provider_token: '',
+    currency: 'XTR',
+    prices: [{ label: i18n.t('manager:vip.invoice_label', { days }, lang), amount: price }],
+  });
+  return true;
+}
+
+export function buildHomeReplyKeyboard({ lang = 'fa', isAdmin = false, canCreate = true, settings = null, isVip = false } = {}) {
   const rk = replyKeyboard({ resize: true, oneTime: false, isPersistent: false });
 
   if (canCreate) {
@@ -82,6 +109,11 @@ export function buildHomeReplyKeyboard({ lang = 'fa', isAdmin = false, canCreate
     .text(i18n.t('core:lang.switch_btn', {}, lang))
     .text(i18n.t('manager:home.btn_help', {}, lang))
     .row();
+
+  const vipLabel = getVipButtonLabel(settings, lang, isVip);
+  if (vipLabel) {
+    rk.text(vipLabel, { style: 'primary' }).row();
+  }
 
   if (isAdmin) {
     // ReplyKeyboard `web_app` buttons omit `initData` in Telegram Bot API, causing
@@ -135,22 +167,7 @@ export class HomeActivity extends Activity {
       .card(cardRows)
       .build();
 
-    const replyMarkup = buildHomeReplyKeyboard({ lang, isAdmin, canCreate, settings });
-
-    if (quota.vipEnabled && quota.vipStarPrice > 0) {
-      const kb = inlineKeyboard()
-        .button(
-          i18n.t(
-            quota.isVip ? 'manager:vip.btn_extend' : 'manager:vip.btn_buy',
-            { price: quota.vipStarPrice, days: quota.vipDurationDays },
-            lang,
-          ),
-          'home:buy_vip',
-          { style: 'primary' },
-        )
-        .row();
-      return { ...msg, replyMarkup, keyboard: kb.buildRows() };
-    }
+    const replyMarkup = buildHomeReplyKeyboard({ lang, isAdmin, canCreate, settings, isVip: quota.isVip });
 
     return { ...msg, replyMarkup };
   }
@@ -180,9 +197,8 @@ export class HomeActivity extends Activity {
     if (data === 'home:buy_vip') {
       const lang = ctx.lang || 'fa';
       const settings = await platformSettingsService.getAll();
-      const price = Math.max(0, Number(settings.vipStarPrice || 0));
-      const days = Math.max(1, Number(settings.vipDurationDays || 30));
-      if (!settings.vipEnabled || price <= 0) {
+      const sent = await sendVipInvoice({ chatId: ctx.chatId, userId: ctx.userId, settings, lang });
+      if (!sent) {
         await api.answerCallbackQuery({
           callback_query_id: callbackQuery.id,
           text: i18n.t('manager:vip.disabled', {}, lang),
@@ -190,19 +206,6 @@ export class HomeActivity extends Activity {
         });
         return true;
       }
-      await api.sendInvoice({
-        chat_id: ctx.chatId,
-        title: i18n.t('manager:vip.invoice_title', { days }, lang),
-        description: i18n.t(
-          'manager:vip.invoice_desc',
-          { days, slots: Number(settings.vipExtraBotSlots || 0) },
-          lang,
-        ),
-        payload: `vip_sub:${ctx.userId}:${days}`,
-        provider_token: '',
-        currency: 'XTR',
-        prices: [{ label: i18n.t('manager:vip.invoice_label', { days }, lang), amount: price }],
-      });
       await api.answerCallbackQuery({ callback_query_id: callbackQuery.id }).catch(() => {});
       return true;
     }

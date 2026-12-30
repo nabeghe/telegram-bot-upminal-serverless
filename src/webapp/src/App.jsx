@@ -147,7 +147,8 @@ export default function App() {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
   }, []);
 
-  const goHome = useCallback(() => setTab('dashboard'), []);
+  const defaultTabRef = useRef('dashboard');
+  const goHome = useCallback(() => setTab(defaultTabRef.current || 'dashboard'), []);
 
   const { isFullscreen, canFullscreen, toggleFullscreen } = useTelegramViewport({
     tab,
@@ -192,11 +193,17 @@ export default function App() {
           ['sponsor', 'sponsor.view'],
           ['bots', 'bots.view'],
           ['users', 'users.view'],
+          ['audit', 'audit.view'],
           ['admins', 'admins.manage'],
           ['settings', 'settings.manage'],
         ];
         const firstAllowed = order.find(([, perm]) => can(perm));
-        if (firstAllowed) setTab(firstAllowed[0]);
+        if (firstAllowed) {
+          defaultTabRef.current = firstAllowed[0];
+          setTab(firstAllowed[0]);
+        }
+      } else {
+        defaultTabRef.current = 'dashboard';
       }
     } catch (e) {
       setError(e.message || 'Failed to load admin panel');
@@ -899,7 +906,9 @@ export default function App() {
         <div className="w-11 h-11 rounded-xl bg-slate-100 text-slate-950 flex items-center justify-center animate-pulse">
           <Shield className="w-5 h-5" />
         </div>
-        <div className="text-sm font-medium tracking-wide">Loading Upminal Admin...</div>
+        <div className="text-sm font-medium tracking-wide">
+          {lang === 'fa' ? 'در حال بارگذاری پنل مدیریت...' : 'Loading Upminal Admin...'}
+        </div>
       </div>
     );
   }
@@ -912,7 +921,7 @@ export default function App() {
         </div>
         <div className="text-red-200 font-medium text-base max-w-sm leading-relaxed">{error}</div>
         <button type="button" onClick={loadBootstrap} className={BTN_PRIMARY}>
-          Retry
+          {lang === 'fa' ? 'تلاش مجدد' : 'Retry'}
         </button>
       </div>
     );

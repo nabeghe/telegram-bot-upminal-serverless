@@ -1,4 +1,4 @@
-import { eq, gt, inArray, notInArray } from 'sdk/db';
+import { eq, gt, inArray, notInArray, sql } from 'sdk/db';
 
 export const VALID_CHAT_TYPES = ['private', 'group', 'supergroup', 'channel'];
 export const VALID_LANGUAGES = ['all', 'fa', 'en'];
@@ -136,7 +136,11 @@ export function buildRecipientWhereConditions(
   if (targetType === 'single_bot' && targetBotId) {
     conditions.push(eq(table.botId, Number(targetBotId)));
   } else if (targetType === 'all_bots' && Array.isArray(activeBotIds) && activeBotIds.length > 0) {
-    conditions.push(inArray(table.botId, activeBotIds.map(Number)));
+    if (activeBotIds.length > 200) {
+      conditions.push(sql`${table.botId} IN (SELECT bot_id FROM managed_bots WHERE status = 'active')`);
+    } else {
+      conditions.push(inArray(table.botId, activeBotIds.map(Number)));
+    }
   }
 
   // Apply SQL NOT IN for all parsed exclude IDs (capped at 500, safely under SQLite's bind limit)

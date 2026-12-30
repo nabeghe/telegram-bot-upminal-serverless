@@ -919,17 +919,6 @@ export class InBotAdminPanel {
       if (matchBotChat) {
         return { userId: Number(matchBotChat.chatId), label: matchBotChat.name || `@${matchBotChat.username}` };
       }
-      const matchGlobal = await db
-        .select()
-        .from(chats)
-        .where(and(eq(chats.type, 'private'), sql`LOWER(COALESCE(${chats.username}, '')) = ${uname}`))
-        .limit(1)
-        .get();
-      if (matchGlobal) {
-        const label =
-          [matchGlobal.firstName, matchGlobal.lastName].filter(Boolean).join(' ') || `@${matchGlobal.username}`;
-        return { userId: Number(matchGlobal.chatId), label: label.slice(0, 64) };
-      }
     }
     return null;
   }
@@ -2244,6 +2233,21 @@ export class InBotAdminPanel {
         chat_id: chatId,
         ...richMessage().quote(i18n.t('core:errors.unauthorized', {}, lang)).build(),
       });
+      return true;
+    }
+
+    // Global `/cancel` escape hatch for all pending admin input flows
+    if (text === '/cancel') {
+      await this._setPending(bot.botId, chatId, null);
+      await kv.delete(`wiz:${bot.botId}:${chatId}`).catch(() => {});
+      await kv.delete(`fj_wiz:${bot.botId}:${chatId}`).catch(() => {});
+      await client.sendMessage({
+        chat_id: chatId,
+        ...richMessage().text(i18n.t('core:nav.cancel', {}, lang)).build(),
+        ...(pending === 'adm:add_admin' ? { reply_markup: removeKeyboard() } : {}),
+      });
+      const botSettings = mergeBotSettings(bot.settings, platformSettings);
+      await this.renderHome({ bot, botSettings, client, chatId, access, lang });
       return true;
     }
 

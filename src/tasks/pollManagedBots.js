@@ -22,7 +22,7 @@ async function pollSingleBot(bot, platformSettings) {
 
   try {
     const getUpdatesParams = {
-      limit: 50,
+      limit: 20,
       timeout: 0,
       allowed_updates: ['message', 'callback_query', 'my_chat_member', 'chat_member', 'pre_checkout_query'],
     };
@@ -65,8 +65,14 @@ async function pollSingleBot(bot, platformSettings) {
   } catch (err) {
     const code = err?.code || 500;
     const isRevoked = code === 401;
-    // On transient 409 conflict, retry quickly instead of 30s stall
-    const backoff = isRevoked ? 3600 : code === 409 ? 3 : 15;
+    // Respect Telegram 429 retry_after; retry 409 conflicts quickly
+    const backoff = isRevoked
+      ? 3600
+      : code === 429
+        ? Math.max(15, Math.min(3600, Math.floor(Number(err?.parameters?.retry_after || 15))))
+        : code === 409
+          ? 3
+          : 15;
 
     const rawErr = String(err?.description || err?.message || 'Polling failed')
       .replace(/bot\d+:[A-Za-z0-9_-]+/gi, 'bot<REDACTED>')
@@ -106,6 +112,7 @@ export default async function pollManagedBots(input = {}, ctx = {}) {
   }
 
   let shouldEnqueueNext = false;
+  let earlyScheduledAt = 0;
   let nextDelay = 2;
 
   try {
@@ -113,12 +120,14 @@ export default async function pollManagedBots(input = {}, ctx = {}) {
     const nowSec = Math.floor(Date.now() / 1000);
 
     if (isShard) {
-      for (const bid of input.shardBotIds) {
-        const bot = await db.select().from(managedBots).where(eq(managedBots.botId, Number(bid))).get();
-        if (bot && bot.status === 'active') {
-          await pollSingleBot(bot, platformSettings);
-        }
-      }
+      await Promise.all(
+        input.shardBotIds.map(async (bid) => {
+          const bot = await db.select().from(managedBots).where(eq(managedBots.botId, Number(bid))).get();
+          if (bot && bot.status === 'active') {
+            await pollSingleBot(bot, platformSettings);
+          }
+        }),
+      );
       return;
     }
 
@@ -141,13 +150,14 @@ export default async function pollManagedBots(input = {}, ctx = {}) {
           { tick: nowSec },
           { delay: nextDelay },
         );
+        earlyScheduledAt = Date.now() + nextDelay * 1000;
       } catch {
         await kv.delete(NEXT_TICK_KEY).catch(() => {});
         shouldEnqueueNext = true;
       }
     }
 
-    const batchSize = Math.max(1, Math.min(50, Number(platformSettings.pollerBatchSize || 15)));
+    const batchSize = Math.max(1, Math.min(24, Number(platformSettings.pollerBatchSize || 15)));
     const dueBots = await db
       .select()
       .from(managedBots)
@@ -184,8 +194,9 @@ export default async function pollManagedBots(input = {}, ctx = {}) {
         }
       } catch {}
 
-      if (shouldEnqueueNext) {
-        // Fallback retry if early next-tick enqueue failed
+      // If early tick failed OR our run outlived nextDelay (so the early tick collided with our lease and exited),
+      // schedule a fresh next tick AFTER releasing the lease so the polling chain never dies.
+      if (shouldEnqueueNext || (earlyScheduledAt > 0 && Date.now() >= earlyScheduledAt - 200)) {
         const scheduled = await kv.add(NEXT_TICK_KEY, 1, { ttl: Math.max(1, nextDelay) });
         if (scheduled) {
           try {

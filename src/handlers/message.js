@@ -14,6 +14,8 @@ import {
   buildHomeReplyKeyboard,
   getSupportButtonLabel,
   buildSupportReplyPayload,
+  getVipButtonLabel,
+  sendVipInvoice,
 } from '../activities/HomeActivity.js';
 import { forceJoinService } from '../uploader/ForceJoinService.js';
 import {
@@ -373,6 +375,20 @@ export default async function handleMessage(message, ctx) {
     navCtx.lang = nextLang;
     await navigationManager.goHome(chatId, navCtx, { forceNewMessage: true });
     return;
+  }
+  if (settings.vipEnabled && Number(settings.vipStarPrice || 0) > 0) {
+    const vipCandidates = new Set(
+      [
+        getVipButtonLabel(settings, 'fa', false),
+        getVipButtonLabel(settings, 'en', false),
+        getVipButtonLabel(settings, 'fa', true),
+        getVipButtonLabel(settings, 'en', true),
+      ].filter(Boolean),
+    );
+    if (vipCandidates.has(text)) {
+      await sendVipInvoice({ chatId, userId, settings, lang });
+      return;
+    }
   }
   if (settings.supportEnabled) {
     const supportCandidates = new Set(

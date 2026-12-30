@@ -64,12 +64,15 @@ export class BotSettingsActivity extends Activity {
 
     if (this.state.step?.startsWith('tpl:')) {
       const field = this.state.step.slice(4);
+      const kb = inlineKeyboard()
+        .button(i18n.t('core:nav.cancel', {}, lang), 'bset:cancel', { style: 'danger' })
+        .row();
       return {
         ...richMessage()
           .header('✏️', i18n.t('manager:settings.title', { username: bot.username }, lang))
           .quote(i18n.t('manager:settings.ask_template', { field, vars: TEMPLATE_VARS[field] || '' }, lang))
           .build(),
-        keyboard: [],
+        keyboard: kb.buildRows(),
       };
     }
 

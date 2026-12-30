@@ -12,7 +12,7 @@ import { sendAdminAlert } from '../core/alerts/AdminAlertService.js';
 const HEARTBEAT_KEY = 'poller:heartbeat';
 const LOCK_KEY = 'poller:lease';
 const BROADCAST_STALE_SECONDS = 120;
-const MAX_BROADCAST_RECOVERIES_PER_TICK = 5;
+const MAX_BROADCAST_RECOVERIES_PER_TICK = 4;
 const MAX_SCHEDULED_TRIGGERS_PER_TICK = 2;
 const CLEANUP_STALE_SECONDS = 60;
 const MAX_CLEANUP_RECOVERIES_PER_TICK = 2;
@@ -67,11 +67,13 @@ export default async function pollerWatchdog() {
       if (job.status !== 'scheduled' || !job.scheduledAt || Number(job.scheduledAt) > nowSec) {
         continue;
       }
-      await db
+      const upd = await db
         .update(broadcastJobs)
         .set({ status: 'queued', updatedAt: new Date() })
         .where(and(eq(broadcastJobs.id, job.id), eq(broadcastJobs.status, 'scheduled')))
         .run();
+
+      if (upd && upd.rowsAffected === 0) continue;
 
       await tasks.enqueue('runBroadcast', { jobId: job.id, trigger: 'schedule' });
       scheduledTriggered++;
@@ -99,6 +101,8 @@ export default async function pollerWatchdog() {
 
       const lockVal = await kv.get(`broadcast:lock:${job.id}`).catch(() => null);
       if (lockVal) continue;
+      const backoffVal = await kv.get(`broadcast:backoff:${job.id}`).catch(() => null);
+      if (backoffVal) continue;
 
       await db
         .update(broadcastJobs)

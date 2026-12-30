@@ -501,6 +501,7 @@ export async function transferFilesToBot(ownerUserId, targetBotId) {
     .where(eq(managedBots.ownerUserId, uid))
     .all();
   const ownedBotSet = new Set(ownerBots.map((b) => Number(b.botId)));
+  if (!ownedBotSet.has(targetId)) return 0;
   const allowedSourceBots = [0, ...ownedBotSet].filter((id) => id !== targetId);
   if (allowedSourceBots.length === 0) return 0;
 

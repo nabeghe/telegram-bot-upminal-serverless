@@ -179,7 +179,11 @@ export class UploadHandler {
     // Enforce batch file cap BEFORE forwarding to vaults
     let activeBatch = null;
     if (batchId) {
-      activeBatch = await db.select().from(botBatches).where(eq(botBatches.id, Number(batchId))).get();
+      activeBatch = await db
+        .select()
+        .from(botBatches)
+        .where(and(eq(botBatches.id, Number(batchId)), eq(botBatches.botId, bot.botId), eq(botBatches.isActive, false)))
+        .get();
       if (activeBatch) {
         const currentCount = Array.isArray(activeBatch.fileIds) ? activeBatch.fileIds.length : 0;
         if (maxBatchFiles > 0 && currentCount >= maxBatchFiles) {
@@ -296,7 +300,11 @@ export class UploadHandler {
 
     // Case A: Gallery sent inside an active /batch session
     if (batchId) {
-      const batch = await db.select().from(botBatches).where(eq(botBatches.id, Number(batchId))).get();
+      const batch = await db
+        .select()
+        .from(botBatches)
+        .where(and(eq(botBatches.id, Number(batchId)), eq(botBatches.botId, bot.botId), eq(botBatches.isActive, false)))
+        .get();
       if (batch) {
         const existingIds = Array.isArray(batch.fileIds) ? [...batch.fileIds] : [];
         const remaining = maxBatchFiles > 0 ? Math.max(0, maxBatchFiles - existingIds.length) : validMessages.length;

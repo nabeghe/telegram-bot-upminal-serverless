@@ -179,20 +179,29 @@ export class ForceJoinService {
         const cacheFresh = !isConfirmClick && cached && nowSec - (cached.checkedAt || 0) < cacheTtl;
         let status = cached?.status || 'left';
 
+        const wasJoinedBefore = JOINED_STATUSES.has(cached?.status || 'left');
         if (!cacheFresh) {
           try {
             const member = await api.getChatMember({ chat_id: Number(ch.chatId), user_id: Number(userId) });
             status = member?.status || 'left';
             await this._upsertGlobalMemberCache(ch.id, userId, status, nowSec);
           } catch (err) {
-            // If Manager Bot is not admin in this channel, avoid trapping users permanently
-            console.warn(`Global sponsor real_check failed (ch=${ch.chatId}):`, err?.description || err?.message);
-            continue;
+            const code = Number(err?.code || err?.error_code || 0);
+            const desc = String(err?.description || err?.message || '').toLowerCase();
+            const isPermanentConfigErr =
+              (code === 400 && (desc.includes('chat not found') || desc.includes('user not found') || desc.includes('chat_id is empty') || desc.includes('peer_id_invalid'))) ||
+              (code === 403 && (desc.includes('kicked') || desc.includes('not a member') || desc.includes('admin_required') || desc.includes('deactivated')));
+            console.warn(`Global sponsor real_check failed (ch=${ch.chatId}, code=${code}):`, err?.description || err?.message);
+            if (isPermanentConfigErr) {
+              continue;
+            }
+            // Transient 429/5xx/network error: fail closed instead of silently bypassing
+            status = cached?.status || 'left';
           }
         }
 
         if (JOINED_STATUSES.has(status)) {
-          if (isConfirmClick) {
+          if (isConfirmClick && !wasJoinedBefore) {
             await db
               .update(globalForceJoinChannels)
               .set({ currentClicks: sql`${globalForceJoinChannels.currentClicks} + 1` })
@@ -386,17 +395,31 @@ export class ForceJoinService {
 
       if (!cacheFresh) {
         let checked = false;
+        let lastErr = null;
         for (const c of [client, fallbackClient].filter(Boolean)) {
           try {
             const member = await c.getChatMember({ chat_id: ch.chatId, user_id: userId });
             status = member?.status || 'left';
             checked = true;
             break;
-          } catch {
+          } catch (err) {
+            lastErr = err;
             // Try fallback client if available
           }
         }
-        if (!checked) continue;
+        if (!checked) {
+          const code = Number(lastErr?.code || lastErr?.error_code || 0);
+          const desc = String(lastErr?.description || lastErr?.message || '').toLowerCase();
+          const isPermanentConfigErr =
+            (code === 400 && (desc.includes('chat not found') || desc.includes('user not found') || desc.includes('chat_id is empty') || desc.includes('peer_id_invalid'))) ||
+            (code === 403 && (desc.includes('kicked') || desc.includes('not a member') || desc.includes('admin_required') || desc.includes('deactivated')));
+          if (isPermanentConfigErr) continue;
+          // Transient 429/5xx/network error: fail closed using cached status or 'left'
+          if (!JOINED_STATUSES.has(status)) {
+            missing.push(ch);
+          }
+          continue;
+        }
 
         const isJoined = JOINED_STATUSES.has(status);
         const shouldCount = isJoined && ch.mode === 'quota' && !cached?.counted;

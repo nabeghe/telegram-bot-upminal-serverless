@@ -22,24 +22,28 @@ export default async function handlePreCheckoutQuery(query) {
   const buyerId = Number(query.from?.id || 0);
   const payload = String(query.invoice_payload || '');
   const settings = await platformSettingsService.getAll();
+  const chatRow = buyerId
+    ? await db.select().from(chats).where(eq(chats.chatId, buyerId)).get()
+    : null;
+  const isFa = (chatRow?.languageCode || query.from?.language_code || settings.defaultLang || 'fa') === 'fa';
+  const msg = (fa, en) => (isFa ? fa : en);
 
   const isSlotPurchase = payload.startsWith('extra_bot_slot:');
   const isVipPurchase = payload.startsWith('vip_sub:');
 
   if (!buyerId || query.currency !== 'XTR' || (!isSlotPurchase && !isVipPurchase)) {
-    await reject('Invalid or expired Stars invoice. Please try again.');
+    await reject(msg('فاکتور استارز نامعتبر یا منقضی شده است. لطفاً مجدداً تلاش کنید.', 'Invalid or expired Stars invoice. Please try again.'));
     return;
   }
 
-  const chatRow = await db.select().from(chats).where(eq(chats.chatId, buyerId)).get();
   if (chatRow?.isBanned) {
-    await reject('Your account is restricted from making purchases.');
+    await reject(msg('حساب کاربری شما محدود شده و امکان خرید ندارد.', 'Your account is restricted from making purchases.'));
     return;
   }
 
   const isAdmin = await adminManager.isAdmin(buyerId);
   if (settings.maintenanceMode && !isAdmin) {
-    await reject('The platform is currently under maintenance. Please try again later.');
+    await reject(msg('پلتفرم در حال بروزرسانی است. لطفاً کمی بعد تلاش کنید.', 'The platform is currently under maintenance. Please try again later.'));
     return;
   }
 
@@ -52,7 +56,7 @@ export default async function handlePreCheckoutQuery(query) {
       vipPrice <= 0 ||
       Number(query.total_amount) !== vipPrice
     ) {
-      await reject('VIP subscription is unavailable or price changed. Please try again.');
+      await reject(msg('اشتراک VIP در دسترس نیست یا قیمت آن تغییر کرده است.', 'VIP subscription is unavailable or price changed. Please try again.'));
       return;
     }
     await api.answerPreCheckoutQuery({
@@ -70,18 +74,18 @@ export default async function handlePreCheckoutQuery(query) {
     expectedPrice <= 0 ||
     Number(query.total_amount) !== expectedPrice
   ) {
-    await reject('Invalid or expired Stars invoice. Please try again.');
+    await reject(msg('فاکتور استارز نامعتبر یا منقضی شده است. لطفاً مجدداً تلاش کنید.', 'Invalid or expired Stars invoice. Please try again.'));
     return;
   }
 
   if (!settings.allowNewBots) {
-    await reject('Creating new bots is currently disabled.');
+    await reject(msg('ساخت ربات جدید در حال حاضر غیرفعال است.', 'Creating new bots is currently disabled.'));
     return;
   }
 
   const quota = await getUserBotQuota(buyerId, settings);
   if (!quota.canBuyMore) {
-    await reject('You have reached the maximum allowed bot slots.');
+    await reject(msg('به حداکثر ظرفیت مجاز ربات رسیده‌اید.', 'You have reached the maximum allowed bot slots.'));
     return;
   }
 

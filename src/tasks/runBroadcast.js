@@ -1,7 +1,7 @@
 import { db, api, kv, tasks } from 'sdk';
 import { eq, and, asc } from 'sdk/db';
 import { chats, botChats, managedBots, broadcastJobs } from '../../tgcloud/schema.js';
-import { BotApiClient } from '../core/telegram/BotApiClient.js';
+import { BotApiClient, redactBotToken } from '../core/telegram/BotApiClient.js';
 import {
   normalizeBroadcastFilters,
   buildRecipientWhereConditions,
@@ -173,7 +173,7 @@ export default async function runBroadcast(input = {}, ctx = {}) {
         sent++;
       } catch (err) {
         const code = err?.code || 500;
-        const desc = String(err?.description || err?.message || 'Delivery error').slice(0, 220);
+        const desc = redactBotToken(err?.description || err?.message || 'Delivery error').slice(0, 220);
 
         if (code === 403) {
           blocked++;
@@ -182,6 +182,20 @@ export default async function runBroadcast(input = {}, ctx = {}) {
             .set({ status: 'blocked', updatedAt: new Date() })
             .where(eq(targetTable.id, row.id))
             .run();
+        } else if (code === 401 && !isManager) {
+          failed++;
+          lastError = `401 Bot token revoked`;
+          clientCache.set(row.botId, null);
+          await db
+            .update(managedBots)
+            .set({ status: 'revoked', lastError: '401 Unauthorized', updatedAt: new Date() })
+            .where(eq(managedBots.botId, row.botId))
+            .run();
+          if (job.targetType === 'single_bot') {
+            interruptedStatus = 'failed';
+            hasMore = false;
+            break;
+          }
         } else if (code === 429) {
           retryDelay = Math.max(2, Math.min(86400, Math.floor(Number(err?.parameters?.retry_after || 5))));
           cursorRowId = row.id - 1;
@@ -202,7 +216,7 @@ export default async function runBroadcast(input = {}, ctx = {}) {
     }
 
     const nextStatus =
-      finalCheck === 'paused' || finalCheck === 'cancelled'
+      finalCheck === 'paused' || finalCheck === 'cancelled' || finalCheck === 'failed'
         ? finalCheck
         : hasMore
           ? 'running'
@@ -219,7 +233,7 @@ export default async function runBroadcast(input = {}, ctx = {}) {
       updatedAt: new Date(),
     };
 
-    if (nextStatus === 'done' || nextStatus === 'cancelled') {
+    if (nextStatus === 'done' || nextStatus === 'cancelled' || nextStatus === 'failed') {
       updatePatch.finishedAt = Math.floor(Date.now() / 1000);
     }
 
@@ -229,6 +243,11 @@ export default async function runBroadcast(input = {}, ctx = {}) {
       .where(eq(broadcastJobs.id, jobId))
       .run();
 
+    // If waiting out a long 429 backoff (>60s), inform pollerWatchdog so it won't spawn a duplicate worker
+    if (nextStatus === 'running' && hasMore && retryDelay > 60) {
+      await kv.set(`broadcast:backoff:${jobId}`, 1, { ttl: Math.min(86400, Math.floor(retryDelay) + 30) }).catch(() => {});
+    }
+
     // Release lock BEFORE enqueuing next batch so a fast 1s worker isn't blocked
     await releaseLock();
 
@@ -237,7 +256,7 @@ export default async function runBroadcast(input = {}, ctx = {}) {
       await tasks.enqueue(ctx?.task?.name || 'runBroadcast', { jobId }, { delay: safeDelay });
     }
   } catch (err) {
-    const errMsg = String(err?.description || err?.message || 'Broadcast worker error').slice(0, 250);
+    const errMsg = redactBotToken(err?.description || err?.message || 'Broadcast worker error').slice(0, 250);
     try {
       await db
         .update(broadcastJobs)

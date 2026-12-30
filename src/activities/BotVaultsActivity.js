@@ -115,6 +115,23 @@ export class BotVaultsActivity extends Activity {
       ? await countTransferableFilesForBot(ctx.userId, bot.botId)
       : 0;
 
+    if (this.state.confirmDeleteId) {
+      const target = vaults.find((v) => Number(v.id) === Number(this.state.confirmDeleteId));
+      if (target) {
+        const confirmKb = inlineKeyboard()
+          .button(i18n.t('core:nav.confirm', {}, lang), `vault:del_ok:${target.id}`, { style: 'danger' })
+          .button(i18n.t('core:nav.cancel', {}, lang), 'vault:del_cancel')
+          .row();
+        return {
+          ...richMessage()
+            .header('⚠️', i18n.t('manager:vaults.title', { username: bot.username }, lang))
+            .quote(`${target.title || target.chatId} (${target.chatId})`)
+            .build(),
+          keyboard: confirmKb.buildRows(),
+        };
+      }
+    }
+
     const msgBuilder = richMessage()
       .header('🗄', i18n.t('manager:vaults.title', { username: bot.username }, lang))
       .text(i18n.t('manager:vaults.desc', { count: vaults.length, max: maxVaults }, lang));
@@ -330,12 +347,24 @@ export class BotVaultsActivity extends Activity {
       await ctx.navigation.rerender(ctx.chatId, ctx);
       return true;
     }
-    if (data.startsWith('vault:del:')) {
+    if (data === 'vault:del_cancel') {
+      await ctx.navigation.updateState(ctx.chatId, { confirmDeleteId: null });
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
+    if (data.startsWith('vault:del_ok:')) {
       const id = Number(data.split(':')[2]);
       await db
         .delete(botVaultChannels)
         .where(and(eq(botVaultChannels.id, id), eq(botVaultChannels.botId, bot.botId)))
         .run();
+      await ctx.navigation.updateState(ctx.chatId, { confirmDeleteId: null });
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
+    if (data.startsWith('vault:del:')) {
+      const id = Number(data.split(':')[2]);
+      await ctx.navigation.updateState(ctx.chatId, { confirmDeleteId: id });
       await ctx.navigation.rerender(ctx.chatId, ctx);
       return true;
     }
