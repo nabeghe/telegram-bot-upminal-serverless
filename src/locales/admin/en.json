@@ -2,5 +2,5 @@
   "title": "Upminal Admin Panel",
   "desc": "Open the Admin Mini App below to manage users, managed bots, global sponsor force-join channels, RBAC admins, and platform settings.",
   "btn_open_miniapp": "🛡 Open Admin Panel",
-  "miniapp_missing": "⚠️ MINIAPP_URL is not configured. Run `npm run deploy` first or set `MINIAPP_URL` in `.env`."
+  "miniapp_missing": "⚠️ <code>MINIAPP_URL</code> is not configured. Run <code>npm run deploy</code> first or set <code>MINIAPP_URL</code> in <code>.env</code>."
 }

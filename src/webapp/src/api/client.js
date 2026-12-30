@@ -19,8 +19,18 @@ export function callAdminApi(action, payload = {}) {
       return;
     }
 
+    let settled = false;
+    const timeoutId = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error('Request timed out. Please try again.'));
+    }, 30000);
+
     try {
       serverless.call('admin', { action, payload }, (err, result) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeoutId);
         if (err) {
           const error = new Error(err.message || 'Serverless call failed');
           error.type = err.type;
@@ -31,7 +41,11 @@ export function callAdminApi(action, payload = {}) {
         resolve(result);
       });
     } catch (err) {
-      reject(err);
+      if (!settled) {
+        settled = true;
+        clearTimeout(timeoutId);
+        reject(err);
+      }
     }
   });
 }

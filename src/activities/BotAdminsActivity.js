@@ -1,5 +1,5 @@
 import { db, api } from 'sdk';
-import { eq, and } from 'sdk/db';
+import { eq, and, sql } from 'sdk/db';
 import { managedBots, botAdmins, botFiles, botChats, chats } from '../../tgcloud/schema.js';
 import { Activity } from '../core/activity/Activity.js';
 import { i18n } from '../core/i18n/I18n.js';
@@ -100,7 +100,7 @@ export class BotAdminsActivity extends Activity {
           .row()
           .button(i18n.t('manager:bot_admins.btn_remove', {}, lang), `badmin:del:${row.id}`, { style: 'danger' })
           .row()
-          .button(i18n.t('core:nav.back', {}, lang), 'badmin:list')
+          .button(i18n.t('manager:bot_admins.btn_back_list', {}, lang), 'badmin:list')
           .row();
 
         return { ...msg, keyboard: kb.buildRows() };
@@ -168,17 +168,33 @@ export class BotAdminsActivity extends Activity {
       return true;
     }
     if (data === 'badmin:cancel') {
-      await ctx.navigation.updateState(ctx.chatId, { step: null });
-      await ctx.navigation.rerender(ctx.chatId, ctx);
+      const settings = await platformSettingsService.getAll();
+      const quota = await getUserBotQuota(ctx.userId, settings);
+      await api.sendMessage({
+        chat_id: ctx.chatId,
+        ...richMessage().text(i18n.t('core:nav.cancel', {}, lang)).build(),
+        reply_markup: buildHomeReplyKeyboard({
+          lang,
+          isAdmin: Boolean(ctx.isAdmin),
+          canCreate: Boolean(settings.allowNewBots && quota.canCreate),
+          settings,
+        }),
+      });
+      await ctx.navigation.updateState(ctx.chatId, { step: null, confirmDeleteId: null });
+      await ctx.navigation.rerender(ctx.chatId, ctx, { forceNewMessage: true });
       return true;
     }
     if (data === 'badmin:list') {
-      await ctx.navigation.updateState(ctx.chatId, { adminRowId: null, step: null });
+      await ctx.navigation.updateState(ctx.chatId, { adminRowId: null, step: null, confirmDeleteId: null });
       await ctx.navigation.rerender(ctx.chatId, ctx);
       return true;
     }
     if (data.startsWith('badmin:open:')) {
-      await ctx.navigation.updateState(ctx.chatId, { adminRowId: Number(data.split(':')[2]), step: null });
+      await ctx.navigation.updateState(ctx.chatId, {
+        adminRowId: Number(data.split(':')[2]),
+        step: null,
+        confirmDeleteId: null,
+      });
       await ctx.navigation.rerender(ctx.chatId, ctx);
       return true;
     }
@@ -228,7 +244,7 @@ export class BotAdminsActivity extends Activity {
     }
     if (data.startsWith('badmin:del:')) {
       const id = Number(data.split(':')[2]);
-      await ctx.navigation.updateState(ctx.chatId, { confirmDeleteId: id });
+      await ctx.navigation.updateState(ctx.chatId, { adminRowId: id, confirmDeleteId: id });
       await ctx.navigation.rerender(ctx.chatId, ctx);
       return true;
     }
@@ -273,21 +289,25 @@ export class BotAdminsActivity extends Activity {
       if (uid > 0) return { userId: uid, label: `Uploader ${uid}` };
     }
 
-    // 4. @username lookup in bot_chats or platform chats
+    // 4. @username lookup in bot_chats or platform chats (indexed SQL, no full-table load)
     if (text.startsWith('@') && text.length > 2) {
       const uname = text.slice(1).toLowerCase();
-      const bc = await db
+      const matchBotChat = await db
         .select()
         .from(botChats)
-        .where(eq(botChats.botId, bot.botId))
-        .all();
-      const matchBotChat = bc.find((c) => c.username && c.username.toLowerCase() === uname);
+        .where(and(eq(botChats.botId, bot.botId), sql`LOWER(COALESCE(${botChats.username}, '')) = ${uname}`))
+        .limit(1)
+        .get();
       if (matchBotChat) {
         return { userId: Number(matchBotChat.chatId), label: matchBotChat.name || `@${matchBotChat.username}` };
       }
 
-      const allChats = await db.select().from(chats).where(eq(chats.type, 'private')).all();
-      const matchGlobal = allChats.find((c) => c.username && c.username.toLowerCase() === uname);
+      const matchGlobal = await db
+        .select()
+        .from(chats)
+        .where(and(eq(chats.type, 'private'), sql`LOWER(COALESCE(${chats.username}, '')) = ${uname}`))
+        .limit(1)
+        .get();
       if (matchGlobal) {
         const label = [matchGlobal.firstName, matchGlobal.lastName].filter(Boolean).join(' ') || `@${matchGlobal.username}`;
         return { userId: Number(matchGlobal.chatId), label: label.slice(0, 64) };
@@ -327,7 +347,7 @@ export class BotAdminsActivity extends Activity {
     }
 
     const target = await this._resolveTargetUser(message, bot);
-    if (!target || !target.userId) {
+    if (!target || !target.userId || Number(target.userId) === Number(bot.ownerUserId) || Number(target.userId) === Number(bot.botId)) {
       await api.sendMessage({
         chat_id: ctx.chatId,
         ...richMessage().quote(i18n.t('manager:bot_admins.user_not_found', {}, lang)).build(),

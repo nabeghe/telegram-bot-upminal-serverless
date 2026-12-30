@@ -29,7 +29,7 @@ export class BotUsersActivity extends Activity {
           .header('🔍', i18n.t('manager:bot_users.title', { username: bot.username }, lang))
           .quote(i18n.t('manager:bot_users.ask_user_id', {}, lang))
           .build(),
-        keyboard: [],
+        keyboard: inlineKeyboard().button(i18n.t('core:nav.cancel', {}, lang), 'busers:cancel', { style: 'danger' }).row().buildRows(),
       };
     }
 
@@ -58,6 +58,11 @@ export class BotUsersActivity extends Activity {
   }
 
   async onCallback(callbackQuery, ctx) {
+    if (callbackQuery.data === 'busers:cancel') {
+      await ctx.navigation.updateState(ctx.chatId, { step: null });
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
     if (callbackQuery.data === 'busers:ban_toggle') {
       await ctx.navigation.updateState(ctx.chatId, { step: 'ask_user_id' });
       await ctx.navigation.rerender(ctx.chatId, ctx);
@@ -72,8 +77,9 @@ export class BotUsersActivity extends Activity {
     const bot = await this._loadBot(ctx);
     if (!bot) return false;
 
-    const uid = Number((message.text || '').trim());
-    if (!Number.isFinite(uid) || uid <= 0) {
+    const raw = (message.text || '').trim();
+    const uid = /^\d{1,15}$/.test(raw) ? Number(raw) : NaN;
+    if (!Number.isSafeInteger(uid) || uid <= 0 || uid === Number(bot.ownerUserId)) {
       await api.sendMessage({ chat_id: ctx.chatId, ...richMessage().text(i18n.t('core:errors.invalid_input', {}, lang)).build() });
       return true;
     }

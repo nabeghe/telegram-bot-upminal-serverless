@@ -1,5 +1,5 @@
 import { db, api, kv, tasks } from 'sdk';
-import { eq, and, inArray, sql } from 'sdk/db';
+import { eq, and, gt, inArray, sql } from 'sdk/db';
 import {
   chats,
   managedBots,
@@ -146,16 +146,19 @@ export async function provisionManagedBot({ ownerUserId, botUser, lang = 'fa' })
   // Check if the user initiated creation from BotRelayActivity (creating a Relay Bot)
   let role = existing?.role || 'uploader';
   let targetBotId = existing?.targetBotId ?? null;
+  let consumedPendingRole = false;
   if (!existing) {
     try {
       const pending = await kv.get(`pending_bot_role:${ownerUserId}`);
       if (pending && pending.role === 'relay') {
         role = 'relay';
         targetBotId = pending.targetBotId ? Number(pending.targetBotId) : null;
-        await kv.delete(`pending_bot_role:${ownerUserId}`);
+        consumedPendingRole = true;
       }
     } catch {}
   }
+
+  const nextStatus = existing?.status === 'suspended' ? 'suspended' : 'active';
 
   await db
     .insert(managedBots)
@@ -167,7 +170,7 @@ export async function provisionManagedBot({ ownerUserId, botUser, lang = 'fa' })
       token,
       role,
       targetBotId,
-      status: existing?.status === 'suspended' ? 'suspended' : 'active',
+      status: nextStatus,
       lastUpdateId: existing?.lastUpdateId || 0,
       nextPollAt: nowSec,
       lastActivityAt: new Date(),
@@ -182,12 +185,17 @@ export async function provisionManagedBot({ ownerUserId, botUser, lang = 'fa' })
         username: botUser.username || `bot_${botUser.id}`,
         firstName: botUser.first_name || botUser.username || 'Uploader Bot',
         token,
+        ...(existing?.status === 'revoked' ? { status: 'active' } : {}),
         nextPollAt: nowSec,
         lastError: null,
         updatedAt: new Date(),
       },
     })
     .run();
+
+  if (consumedPendingRole) {
+    await kv.delete(`pending_bot_role:${ownerUserId}`).catch(() => {});
+  }
 
   // Deduplicate initial Telegram setup & poller wakeup when both
   // `managed_bot` and `message.managed_bot_created` fire simultaneously.
@@ -451,19 +459,23 @@ export async function countTransferableFilesForBot(ownerUserId, targetBotId) {
   const candidateFileIds = [...new Set(candidateCopies.map((c) => Number(c.fileId)))];
   if (candidateFileIds.length === 0) return 0;
 
-  const files = await db
-    .select({ id: botFiles.id, botId: botFiles.botId, ownerUserId: botFiles.ownerUserId })
-    .from(botFiles)
-    .where(inArray(botFiles.id, candidateFileIds))
-    .all();
-
   const ownedBotSet = new Set(ownerBots.map((b) => Number(b.botId)));
   let count = 0;
-  for (const file of files) {
-    if (Number(file.botId) === 0) {
-      if (Number(file.ownerUserId) === uid) count++;
-    } else if (ownedBotSet.has(Number(file.botId)) && (!file.ownerUserId || Number(file.ownerUserId) === uid)) {
-      count++;
+  const CHUNK = 400;
+  for (let i = 0; i < candidateFileIds.length; i += CHUNK) {
+    const slice = candidateFileIds.slice(i, i + CHUNK);
+    const files = await db
+      .select({ id: botFiles.id, botId: botFiles.botId, ownerUserId: botFiles.ownerUserId })
+      .from(botFiles)
+      .where(inArray(botFiles.id, slice))
+      .all();
+
+    for (const file of files) {
+      if (Number(file.botId) === 0) {
+        if (Number(file.ownerUserId) === uid) count++;
+      } else if (ownedBotSet.has(Number(file.botId)) && (!file.ownerUserId || Number(file.ownerUserId) === uid)) {
+        count++;
+      }
     }
   }
   return count;
@@ -519,6 +531,13 @@ export async function transferFilesToBot(ownerUserId, targetBotId) {
       .update(botFiles)
       .set({ botId: targetId, ownerUserId: uid, updatedAt: new Date() })
       .where(eq(botFiles.id, fid))
+      .run();
+    // CRITICAL: Delete Private Chat copies (vaultChatId > 0) before migrating botId!
+    // Private chat message_ids are scoped per bot-user chat; keeping them on a new bot
+    // would point to unrelated messages in the owner's PV with the new bot (data leak).
+    await db
+      .delete(botFileVaultMessages)
+      .where(and(eq(botFileVaultMessages.fileId, fid), gt(botFileVaultMessages.vaultChatId, 0)))
       .run();
     await db
       .update(botFileVaultMessages)

@@ -72,12 +72,36 @@ export class BotApiClient {
     return this.call('setMyShortDescription', params);
   }
 
-  sendMessage(params) {
-    return this.call('sendMessage', params);
+  async sendMessage(params) {
+    try {
+      return await this.call('sendMessage', params);
+    } catch (err) {
+      if (
+        params?.parse_mode &&
+        err?.code === 400 &&
+        /can't parse entities/i.test(String(err?.description || ''))
+      ) {
+        const { parse_mode: _ignored, ...plainParams } = params;
+        return this.call('sendMessage', plainParams);
+      }
+      throw err;
+    }
   }
 
-  editMessageText(params) {
-    return this.call('editMessageText', params);
+  async editMessageText(params) {
+    try {
+      return await this.call('editMessageText', params);
+    } catch (err) {
+      if (
+        params?.parse_mode &&
+        err?.code === 400 &&
+        /can't parse entities/i.test(String(err?.description || ''))
+      ) {
+        const { parse_mode: _ignored, ...plainParams } = params;
+        return this.call('editMessageText', plainParams);
+      }
+      throw err;
+    }
   }
 
   deleteMessage(params) {

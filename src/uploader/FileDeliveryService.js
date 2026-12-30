@@ -1,5 +1,5 @@
 import { db, tasks } from 'sdk';
-import { eq, desc, asc, sql } from 'sdk/db';
+import { eq, and, desc, asc, sql } from 'sdk/db';
 import {
   botFiles,
   botBatches,
@@ -11,6 +11,31 @@ import { i18n } from '../core/i18n/I18n.js';
 import { formatUploaderMessage } from './MessageFormatter.js';
 
 const OWNER_ALERT_COOLDOWN_SEC = 1800; // 30 minutes
+
+/**
+ * Distinguishes recipient/rate-limit delivery errors (403 blocked/deactivated, 429 flood)
+ * from vault-side source errors so a user blocking the bot never marks healthy vaults as broken.
+ */
+function isRecipientOrRateError(err) {
+  const code = Number(err?.code || 0);
+  if (code === 429) return true;
+  const desc = String(err?.description || err?.message || '').toLowerCase();
+  if (code === 403 && (desc.includes('blocked') || desc.includes('deactivated') || desc.includes("can't initiate"))) {
+    return true;
+  }
+  return false;
+}
+
+function applyCaptionParam(copyParams, caption) {
+  if (caption === null || caption === undefined) return;
+  if (caption === '') {
+    // Explicit empty string strips the original source caption on copyMessage
+    copyParams.caption = '';
+    return;
+  }
+  copyParams.caption = escapeHtml(caption);
+  copyParams.parse_mode = 'HTML';
+}
 
 export class FileDeliveryService {
   /**
@@ -76,10 +101,7 @@ export class FileDeliveryService {
         if (protectContent) {
           copyParams.protect_content = true;
         }
-        if (file.caption !== null && file.caption !== undefined) {
-          copyParams.caption = escapeHtml(file.caption);
-          copyParams.parse_mode = 'HTML';
-        }
+        applyCaptionParam(copyParams, file.caption);
         const res = await client.copyMessage(copyParams);
         sentFileMsgId = res?.message_id || null;
         healthyCount++;
@@ -94,6 +116,9 @@ export class FileDeliveryService {
         }
         break;
       } catch (err) {
+        if (isRecipientOrRateError(err)) {
+          return { delivered: false, reason: err?.code === 429 ? 'RATE_LIMITED' : 'BLOCKED' };
+        }
         failedCount++;
         lastError = err?.description || err?.message || 'Copy failed';
         await db
@@ -284,13 +309,17 @@ export class FileDeliveryService {
             message_id: copy.messageId,
           };
           if (protectContent) copyParams.protect_content = true;
-          if (file.caption !== null && file.caption !== undefined) {
-            copyParams.caption = file.caption;
-            copyParams.parse_mode = 'HTML';
-          }
+          applyCaptionParam(copyParams, file.caption);
           const res = await client.copyMessage(copyParams);
           if (res?.message_id) {
             sentMessageIds.push(res.message_id);
+            if (!copy.isHealthy || copy.sortOrder !== 0) {
+              await db
+                .update(botFileVaultMessages)
+                .set({ isHealthy: true, sortOrder: 0, lastError: null })
+                .where(eq(botFileVaultMessages.id, copy.id))
+                .run();
+            }
             await db
               .update(botFiles)
               .set({ downloadCount: sql`${botFiles.downloadCount} + 1` })
@@ -298,8 +327,16 @@ export class FileDeliveryService {
               .run();
             break;
           }
-        } catch {
-          // Try next vault copy
+        } catch (err) {
+          if (isRecipientOrRateError(err)) {
+            break;
+          }
+          const errDesc = String(err?.description || err?.message || 'Copy failed').slice(0, 250);
+          await db
+            .update(botFileVaultMessages)
+            .set({ isHealthy: false, lastError: errDesc })
+            .where(eq(botFileVaultMessages.id, copy.id))
+            .run();
         }
       }
     }
@@ -339,22 +376,22 @@ export class FileDeliveryService {
       } catch {}
 
       const deleteAt = Math.floor(Date.now() / 1000) + deleteSec;
-      const recordIds = [];
-      for (const mid of sentMessageIds) {
-        const inserted = await db
-          .insert(scheduledDeletions)
-          .values({
-            botId: bot.botId,
-            chatId,
-            messageId: mid,
-            deleteAt,
-            attempts: 0,
-            maxAttempts: 3,
-            status: 'pending',
-          })
-          .returning({ id: scheduledDeletions.id });
-        if (inserted?.[0]?.id) recordIds.push(inserted[0].id);
-      }
+      const rowsToInsert = sentMessageIds.map((mid) => ({
+        botId: bot.botId,
+        chatId,
+        messageId: mid,
+        deleteAt,
+        attempts: 0,
+        maxAttempts: 3,
+        status: 'pending',
+      }));
+      const insertedRows = await db
+        .insert(scheduledDeletions)
+        .values(rowsToInsert)
+        .returning({ id: scheduledDeletions.id });
+      const recordIds = Array.isArray(insertedRows)
+        ? insertedRows.map((r) => r?.id).filter(Boolean)
+        : [];
 
       if (deleteSec <= 86400) {
         try {
@@ -394,10 +431,7 @@ export class FileDeliveryService {
           from_chat_id: copy.vaultChatId,
           message_id: copy.messageId,
         };
-        if (file.caption !== null && file.caption !== undefined) {
-          copyParams.caption = escapeHtml(file.caption);
-          copyParams.parse_mode = 'HTML';
-        }
+        applyCaptionParam(copyParams, file.caption);
         const res = await client.copyMessage(copyParams);
         if (res?.message_id) {
           return { delivered: true, fileId: file.id, messageId: res.message_id };

@@ -11,9 +11,9 @@ const MAX_DELAY_SECONDS = 86400;
  */
 function normalizeItems(input = {}) {
   if (Array.isArray(input.items) && input.items.length > 0) {
-    return input.items.filter(
-      (it) => it && it.botId && it.chatId && Array.isArray(it.messageIds) && it.messageIds.length > 0,
-    );
+    return input.items
+      .filter((it) => it && it.botId && it.chatId && Array.isArray(it.messageIds) && it.messageIds.length > 0)
+      .map((it) => ({ ...it, hasInflightLock: it.hasInflightLock !== false }));
   }
   if (input.botId && input.chatId && Array.isArray(input.messageIds) && input.messageIds.length > 0) {
     return [
@@ -22,6 +22,7 @@ function normalizeItems(input = {}) {
         chatId: input.chatId,
         messageIds: input.messageIds,
         recordIds: Array.isArray(input.recordIds) ? input.recordIds : [],
+        hasInflightLock: Boolean(input.hasInflightLock),
       },
     ];
   }
@@ -153,10 +154,12 @@ export default async function deleteMessages(input = {}, ctx = {}) {
           retryItems.push({ botId, chatId, messageIds: retryMessageIds, recordIds: retryRecordIds });
         }
       } finally {
-        // Release inflight lock set by cleanupDeletions so retries or new deletions aren't blocked
-        try {
-          await kv.delete(`del:inflight:${botId}:${chatId}`);
-        } catch {}
+        // Release inflight lock ONLY when acquired by cleanupDeletions
+        if (item.hasInflightLock) {
+          try {
+            await kv.delete(`del:inflight:${botId}:${chatId}`);
+          } catch {}
+        }
       }
     }),
   );

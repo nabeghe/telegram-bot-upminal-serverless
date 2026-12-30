@@ -83,7 +83,16 @@ export function BotsView({
                           <span>{b.downloadsCount} {t.bots.downloads}</span>
                         </td>
                         <td className="py-3 px-4">
-                          <StatusBadge tone={isSuspended ? 'amber' : 'emerald'} dot>
+                          <StatusBadge
+                            tone={
+                              b.status === 'active'
+                                ? 'emerald'
+                                : b.status === 'revoked'
+                                  ? 'red'
+                                  : 'amber'
+                            }
+                            dot
+                          >
                             {b.status}
                           </StatusBadge>
                         </td>
@@ -140,7 +149,16 @@ export function BotsView({
                       {t.bots.files}: {b.filesCount} • {t.bots.downloads}: {b.downloadsCount}
                     </div>
                     <div className="mt-1.5">
-                      <StatusBadge tone={isSuspended ? 'amber' : 'emerald'} dot>
+                      <StatusBadge
+                        tone={
+                          b.status === 'active'
+                            ? 'emerald'
+                            : b.status === 'revoked'
+                              ? 'red'
+                              : 'amber'
+                        }
+                        dot
+                      >
                         {b.status}
                       </StatusBadge>
                     </div>

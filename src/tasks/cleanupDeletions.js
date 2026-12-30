@@ -112,7 +112,10 @@ export default async function cleanupDeletions(input = {}, ctx = {}) {
         continue;
       }
 
-      const payload = batch.length === 1 ? batch[0] : { items: batch };
+      const payload =
+        batch.length === 1
+          ? { ...batch[0], hasInflightLock: true }
+          : { items: batch.map((g) => ({ ...g, hasInflightLock: true })) };
       await tasks.enqueue('deleteMessages', payload);
       dispatched++;
       dispatchedChats += batch.length;

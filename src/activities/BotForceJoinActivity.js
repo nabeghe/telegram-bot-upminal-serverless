@@ -5,6 +5,7 @@ import { Activity } from '../core/activity/Activity.js';
 import { i18n } from '../core/i18n/I18n.js';
 import { richMessage, inlineKeyboard } from '../core/ui/RichMessage.js';
 import { BotApiClient } from '../core/telegram/BotApiClient.js';
+import { platformSettingsService } from '../core/settings/PlatformSettings.js';
 import { deleteForceJoinChannelCascade } from '../services/ManagedBotService.js';
 
 export class BotForceJoinActivity extends Activity {
@@ -26,30 +27,33 @@ export class BotForceJoinActivity extends Activity {
     if (!bot) return { ...richMessage().text(i18n.t('core:errors.unknown_action', {}, lang)).build(), keyboard: [] };
 
     if (this.state.step === 'ask_chat') {
+      const kb = inlineKeyboard().button(i18n.t('core:nav.cancel', {}, lang), 'fj:cancel', { style: 'danger' }).row();
       return {
         ...richMessage()
           .header('📢', i18n.t('manager:force_join.title', { username: bot.username }, lang))
           .quote(i18n.t('manager:force_join.ask_chat', { username: bot.username }, lang), { raw: true })
           .build(),
-        keyboard: [],
+        keyboard: kb.buildRows(),
       };
     }
     if (this.state.step === 'ask_title') {
+      const kb = inlineKeyboard().button(i18n.t('core:nav.cancel', {}, lang), 'fj:cancel', { style: 'danger' }).row();
       return {
         ...richMessage()
           .header('📢', i18n.t('manager:force_join.title', { username: bot.username }, lang))
           .quote(i18n.t('manager:force_join.ask_title', {}, lang))
           .build(),
-        keyboard: [],
+        keyboard: kb.buildRows(),
       };
     }
     if (this.state.step === 'ask_link') {
+      const kb = inlineKeyboard().button(i18n.t('core:nav.cancel', {}, lang), 'fj:cancel', { style: 'danger' }).row();
       return {
         ...richMessage()
           .header('📢', i18n.t('manager:force_join.title', { username: bot.username }, lang))
           .quote(i18n.t('manager:force_join.ask_link', {}, lang))
           .build(),
-        keyboard: [],
+        keyboard: kb.buildRows(),
       };
     }
     if (this.state.step === 'ask_apply_on') {
@@ -59,6 +63,8 @@ export class BotForceJoinActivity extends Activity {
         .button(i18n.t('manager:force_join.btn_apply_relay', {}, lang), 'fj:apply:relay')
         .row()
         .button(i18n.t('manager:force_join.btn_apply_both', {}, lang), 'fj:apply:both', { style: 'success' })
+        .row()
+        .button(i18n.t('core:nav.cancel', {}, lang), 'fj:cancel', { style: 'danger' })
         .row();
       return {
         ...richMessage()
@@ -72,6 +78,8 @@ export class BotForceJoinActivity extends Activity {
       const kb = inlineKeyboard()
         .button(i18n.t('manager:force_join.btn_mode_permanent', {}, lang), 'fj:mode:permanent', { style: 'primary' })
         .button(i18n.t('manager:force_join.btn_mode_quota', {}, lang), 'fj:mode:quota')
+        .row()
+        .button(i18n.t('core:nav.cancel', {}, lang), 'fj:cancel', { style: 'danger' })
         .row();
       return {
         ...richMessage()
@@ -82,13 +90,35 @@ export class BotForceJoinActivity extends Activity {
       };
     }
     if (this.state.step === 'ask_quota') {
+      const kb = inlineKeyboard().button(i18n.t('core:nav.cancel', {}, lang), 'fj:cancel', { style: 'danger' }).row();
       return {
         ...richMessage()
           .header('🎯', i18n.t('manager:force_join.title', { username: bot.username }, lang))
           .quote(i18n.t('manager:force_join.ask_quota', {}, lang))
           .build(),
-        keyboard: [],
+        keyboard: kb.buildRows(),
       };
+    }
+
+    if (this.state.confirmDeleteId) {
+      const ch = await db
+        .select()
+        .from(botForceJoinChannels)
+        .where(and(eq(botForceJoinChannels.id, Number(this.state.confirmDeleteId)), eq(botForceJoinChannels.botId, bot.botId)))
+        .get();
+      if (ch) {
+        const confirmMsg = richMessage()
+          .header('🗑', ch.title || String(ch.chatId))
+          .quote(i18n.t('manager:force_join.confirm_remove', { title: ch.title || String(ch.chatId) }, lang))
+          .build();
+        const confirmKb = inlineKeyboard()
+          .button(i18n.t('manager:force_join.btn_confirm_remove', {}, lang), `fj:delok:${ch.id}`, { style: 'danger' })
+          .row()
+          .button(i18n.t('core:nav.cancel', {}, lang), 'fj:delno')
+          .row();
+        return { ...confirmMsg, keyboard: confirmKb.buildRows() };
+      }
+      this.state.confirmDeleteId = null;
     }
 
     const channels = await db
@@ -123,11 +153,17 @@ export class BotForceJoinActivity extends Activity {
   async _saveDraftChannel(ctx, bot, mode, targetJoins = 0) {
     const lang = ctx.lang || 'fa';
     const d = this.state.draft || {};
+    const parsedChatId = Number(d.chatId);
+    if (!Number.isSafeInteger(parsedChatId) || parsedChatId === 0) {
+      await ctx.navigation.updateState(ctx.chatId, { step: null, draft: null });
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return;
+    }
     const applyOn = ['uploader', 'relay', 'both'].includes(d.applyOn) ? d.applyOn : 'uploader';
     const existing = await db
       .select()
       .from(botForceJoinChannels)
-      .where(and(eq(botForceJoinChannels.botId, bot.botId), eq(botForceJoinChannels.chatId, Number(d.chatId))))
+      .where(and(eq(botForceJoinChannels.botId, bot.botId), eq(botForceJoinChannels.chatId, parsedChatId)))
       .get();
 
     if (existing) {
@@ -144,11 +180,23 @@ export class BotForceJoinActivity extends Activity {
         .where(eq(botForceJoinChannels.id, existing.id))
         .run();
     } else {
+      const settings = await platformSettingsService.getAll();
+      const maxFj = Number(settings.maxForceJoinPerBot || 5);
+      const currentCount = await db.$count(botForceJoinChannels, eq(botForceJoinChannels.botId, bot.botId));
+      if (currentCount >= maxFj) {
+        await api.sendMessage({
+          chat_id: ctx.chatId,
+          ...richMessage().quote(i18n.t('manager:force_join.limit_reached', { max: maxFj }, lang)).build(),
+        });
+        await ctx.navigation.updateState(ctx.chatId, { step: null, draft: null });
+        await ctx.navigation.rerender(ctx.chatId, ctx, { forceNewMessage: true });
+        return;
+      }
       await db
         .insert(botForceJoinChannels)
         .values({
           botId: bot.botId,
-          chatId: Number(d.chatId),
+          chatId: parsedChatId,
           title: d.title || 'Channel',
           inviteLink: d.inviteLink || 'https://t.me/',
           mode,
@@ -170,12 +218,29 @@ export class BotForceJoinActivity extends Activity {
   }
 
   async onCallback(callbackQuery, ctx) {
+    const lang = ctx.lang || 'fa';
     const data = callbackQuery.data || '';
     const bot = await this._loadBot(ctx);
     if (!bot) return false;
 
+    if (data === 'fj:cancel') {
+      await ctx.navigation.updateState(ctx.chatId, { step: null, draft: null, confirmDeleteId: null });
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
     if (data === 'fj:add') {
-      await ctx.navigation.updateState(ctx.chatId, { step: 'ask_chat', draft: {} });
+      const settings = await platformSettingsService.getAll();
+      const maxFj = Number(settings.maxForceJoinPerBot || 5);
+      const currentCount = await db.$count(botForceJoinChannels, eq(botForceJoinChannels.botId, bot.botId));
+      if (currentCount >= maxFj) {
+        await api.answerCallbackQuery({
+          callback_query_id: callbackQuery.id,
+          text: i18n.t('manager:force_join.limit_reached', { max: maxFj }, lang),
+          show_alert: true,
+        });
+        return true;
+      }
+      await ctx.navigation.updateState(ctx.chatId, { step: 'ask_chat', draft: {}, confirmDeleteId: null });
       await ctx.navigation.rerender(ctx.chatId, ctx);
       return true;
     }
@@ -210,7 +275,19 @@ export class BotForceJoinActivity extends Activity {
     }
     if (data.startsWith('fj:del:')) {
       const id = Number(data.split(':')[2]);
+      await ctx.navigation.updateState(ctx.chatId, { confirmDeleteId: id });
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
+    if (data === 'fj:delno') {
+      await ctx.navigation.updateState(ctx.chatId, { confirmDeleteId: null });
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
+    if (data.startsWith('fj:delok:')) {
+      const id = Number(data.split(':')[2]);
       await deleteForceJoinChannelCascade(bot.botId, id);
+      await ctx.navigation.updateState(ctx.chatId, { confirmDeleteId: null });
       await ctx.navigation.rerender(ctx.chatId, ctx);
       return true;
     }
@@ -219,12 +296,13 @@ export class BotForceJoinActivity extends Activity {
 
   async onMessage(message, ctx) {
     const lang = ctx.lang || 'fa';
+    if (!this.state.step) return false;
     const text = (message.text || '').trim();
     const forwardedChatId =
       message.forward_origin?.chat?.id ||
+      message.forward_origin?.sender_chat?.id ||
       message.forward_from_chat?.id ||
       null;
-    if (!text && !forwardedChatId) return false;
     const bot = await this._loadBot(ctx);
     if (!bot) return false;
 
@@ -232,10 +310,20 @@ export class BotForceJoinActivity extends Activity {
 
     if (this.state.step === 'ask_chat') {
       const chatInput = forwardedChatId ?? text;
-      if (!chatInput) return false;
+      if (!chatInput) {
+        await api.sendMessage({ chat_id: ctx.chatId, ...richMessage().text(i18n.t('core:errors.invalid_input', {}, lang)).build() });
+        return true;
+      }
       try {
         const client = new BotApiClient(bot.token);
         const info = await client.getChat({ chat_id: chatInput });
+        if (!['channel', 'group', 'supergroup'].includes(info?.type)) {
+          throw new Error('Target must be a channel or group');
+        }
+        const member = await client.getChatMember({ chat_id: Number(info.id), user_id: Number(bot.botId) });
+        if (!['administrator', 'creator'].includes(member?.status)) {
+          throw new Error('Bot must be an administrator in this channel/group');
+        }
         draft.chatId = Number(info.id);
         draft.suggestedTitle = info.title || info.username || String(info.id);
         await ctx.navigation.updateState(ctx.chatId, { step: 'ask_title', draft });
@@ -251,7 +339,10 @@ export class BotForceJoinActivity extends Activity {
       return true;
     }
 
-    if (!text) return false;
+    if (!text) {
+      await api.sendMessage({ chat_id: ctx.chatId, ...richMessage().text(i18n.t('core:errors.invalid_input', {}, lang)).build() });
+      return true;
+    }
 
     if (this.state.step === 'ask_title') {
       draft.title = text.slice(0, 64);
@@ -261,7 +352,12 @@ export class BotForceJoinActivity extends Activity {
     }
 
     if (this.state.step === 'ask_link') {
-      if (!/^https?:\/\//i.test(text)) {
+      let validUrl = false;
+      try {
+        const u = new URL(text);
+        validUrl = (u.protocol === 'https:' || u.protocol === 'http:') && Boolean(u.hostname) && !/\s/.test(text);
+      } catch {}
+      if (!validUrl) {
         await api.sendMessage({ chat_id: ctx.chatId, ...richMessage().text(i18n.t('core:errors.invalid_input', {}, lang)).build() });
         return true;
       }

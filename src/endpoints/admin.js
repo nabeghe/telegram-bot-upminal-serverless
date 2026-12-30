@@ -80,46 +80,51 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
   switch (action) {
     case 'bootstrap':
     case 'getDashboard': {
-      await requirePerm(callerId, 'dashboard.view');
-      const [
-        totalUsers,
-        activeUsers,
-        blockedUsers,
-        bannedUsers,
-        totalBots,
-        activeBots,
-        suspendedBots,
-        totalFiles,
-        dlRow,
-        activeSponsors,
-        pendingDeletions,
-        heartbeat,
-        settings,
-        callerChat,
-      ] = await Promise.all([
-        db.$count(chats, eq(chats.type, 'private')),
-        db.$count(chats, eq(chats.status, 'active')),
-        db.$count(chats, eq(chats.status, 'blocked')),
-        db.$count(chats, eq(chats.isBanned, true)),
-        db.$count(managedBots),
-        db.$count(managedBots, eq(managedBots.status, 'active')),
-        db.$count(managedBots, eq(managedBots.status, 'suspended')),
-        db.$count(botFiles),
-        db.get(sql`SELECT COALESCE(SUM(download_count), 0) AS total FROM bot_files`),
-        db.$count(globalForceJoinChannels, eq(globalForceJoinChannels.isActive, true)),
-        db.$count(scheduledDeletions, eq(scheduledDeletions.status, 'pending')),
-        kv.get('poller:heartbeat'),
-        platformSettingsService.getAll(),
+      const canViewDashboard = await adminManager.hasPermission(callerId, 'dashboard.view');
+      const canManageSettings = await adminManager.hasPermission(callerId, 'settings.manage');
+      if (action === 'getDashboard' && !canViewDashboard) {
+        throw new EndpointError('Forbidden: insufficient admin permissions', {
+          code: 'FORBIDDEN',
+          required: 'dashboard.view',
+        });
+      }
+
+      const [callerChat, defaultLangVal] = await Promise.all([
         db.select({ languageCode: chats.languageCode }).from(chats).where(eq(chats.chatId, callerId)).get(),
+        platformSettingsService.get('defaultLang'),
       ]);
 
-      const resolvedLang = callerChat?.languageCode === 'en' ? 'en' : (callerChat?.languageCode === 'fa' ? 'fa' : (settings.defaultLang === 'en' ? 'en' : 'fa'));
+      let stats = null;
+      if (canViewDashboard) {
+        const [
+          totalUsers,
+          activeUsers,
+          blockedUsers,
+          bannedUsers,
+          totalBots,
+          activeBots,
+          suspendedBots,
+          totalFiles,
+          dlRow,
+          activeSponsors,
+          pendingDeletions,
+          heartbeat,
+        ] = await Promise.all([
+          db.$count(chats, eq(chats.type, 'private')),
+          db.$count(chats, and(eq(chats.type, 'private'), eq(chats.status, 'active'))),
+          db.$count(chats, and(eq(chats.type, 'private'), eq(chats.status, 'blocked'))),
+          db.$count(chats, and(eq(chats.type, 'private'), eq(chats.isBanned, true))),
+          db.$count(managedBots),
+          db.$count(managedBots, eq(managedBots.status, 'active')),
+          db.$count(managedBots, eq(managedBots.status, 'suspended')),
+          db.$count(botFiles),
+          db.get(sql`SELECT COALESCE(SUM(download_count), 0) AS total FROM bot_files`),
+          db.$count(globalForceJoinChannels, eq(globalForceJoinChannels.isActive, true)),
+          db.$count(scheduledDeletions, eq(scheduledDeletions.status, 'pending')),
+          kv.get('poller:heartbeat'),
+        ]);
 
-      return {
-        admin: profile,
-        lang: resolvedLang,
-        allPermissions: ALL_ADMIN_PERMISSIONS,
-        stats: {
+        stats = {
           totalUsers,
           activeUsers,
           blockedUsers,
@@ -132,7 +137,24 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
           activeSponsors,
           pendingDeletions,
           pollerHeartbeat: heartbeat || null,
-        },
+        };
+      }
+
+      const settings = canManageSettings ? await platformSettingsService.getAll() : {};
+      const resolvedLang =
+        callerChat?.languageCode === 'en'
+          ? 'en'
+          : callerChat?.languageCode === 'fa'
+            ? 'fa'
+            : defaultLangVal === 'en'
+              ? 'en'
+              : 'fa';
+
+      return {
+        admin: profile,
+        lang: resolvedLang,
+        allPermissions: ALL_ADMIN_PERMISSIONS,
+        stats,
         settings,
       };
     }
@@ -175,6 +197,12 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
           });
         }
         parsedChatId = cid;
+      }
+
+      if (checkMode === 'real_check' && !parsedChatId) {
+        throw new EndpointError('chatId is required when checkMode is real_check', {
+          code: 'INVALID_INPUT',
+        });
       }
 
       const values = {
@@ -311,14 +339,19 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
     case 'grantExtraBotSlots': {
       await requirePerm(callerId, 'users.manage');
       const chatId = Number(payload.chatId);
-      const delta = Number(payload.delta || 1);
-      if (!chatId || !Number.isFinite(delta)) {
+      const rawDelta = payload.delta === undefined || payload.delta === null ? 1 : Number(payload.delta);
+      if (!Number.isSafeInteger(chatId) || chatId <= 0 || !Number.isFinite(rawDelta)) {
         throw new EndpointError('Valid chatId and delta required', { code: 'INVALID_INPUT' });
+      }
+      const delta = Math.max(-100, Math.min(100, Math.trunc(rawDelta)));
+      const existingUser = await db.select({ chatId: chats.chatId }).from(chats).where(eq(chats.chatId, chatId)).get();
+      if (!existingUser) {
+        throw new EndpointError('User not found', { code: 'NOT_FOUND' });
       }
       await db
         .update(chats)
         .set({
-          extraBotSlots: sql`MAX(0, COALESCE(${chats.extraBotSlots}, 0) + ${Math.trunc(delta)})`,
+          extraBotSlots: sql`MAX(0, COALESCE(${chats.extraBotSlots}, 0) + ${delta})`,
           updatedAt: new Date(),
         })
         .where(eq(chats.chatId, chatId))
@@ -405,6 +438,9 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
     case 'toggleBotSuspend': {
       await requirePerm(callerId, 'bots.manage');
       const botId = Number(payload.botId);
+      if (!Number.isSafeInteger(botId) || botId <= 0) {
+        throw new EndpointError('Valid botId required', { code: 'INVALID_INPUT' });
+      }
       const bot = await db.select().from(managedBots).where(eq(managedBots.botId, botId)).get();
       if (!bot) throw new EndpointError('Managed bot not found', { code: 'NOT_FOUND' });
 
@@ -420,13 +456,19 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
         .where(eq(managedBots.botId, botId))
         .run();
 
+      if (!suspend) {
+        await tasks.enqueue('pollManagedBots', { trigger: 'unsuspend' }).catch(() => {});
+      }
+
       return { botId, status: suspend ? 'suspended' : 'active' };
     }
 
     case 'deleteManagedBot': {
       await requirePerm(callerId, 'bots.manage');
       const botId = Number(payload.botId);
-      if (!botId) throw new EndpointError('botId required', { code: 'INVALID_INPUT' });
+      if (!Number.isSafeInteger(botId) || botId <= 0) {
+        throw new EndpointError('Valid botId required', { code: 'INVALID_INPUT' });
+      }
       const result = await deleteManagedBotCascade(botId, { reason: 'admin', background: true });
       return { deleted: botId, ...result };
     }
@@ -483,17 +525,13 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
         ]);
 
       let allBotsReachableTotal = 0;
+      const countRows = await db.all(
+        sql`SELECT bot_id AS botId, COUNT(*) AS cnt FROM bot_chats WHERE type = 'private' AND status = 'active' AND is_banned = 0 GROUP BY bot_id`,
+      );
+      const countByBot = new Map((countRows || []).map((r) => [Number(r.botId), Number(r.cnt || 0)]));
       const botsWithCounts = [];
       for (const b of allBots) {
-        const count = await db.$count(
-          botChats,
-          and(
-            eq(botChats.botId, b.botId),
-            eq(botChats.type, 'private'),
-            eq(botChats.status, 'active'),
-            eq(botChats.isBanned, false),
-          ),
-        );
+        const count = countByBot.get(Number(b.botId)) || 0;
         if (b.status === 'active') allBotsReachableTotal += count;
         botsWithCounts.push({ ...b, reachableUsers: count });
       }
@@ -520,8 +558,18 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
         : 'manager';
       const targetBotId = targetType === 'single_bot' ? Number(payload.targetBotId) : null;
       const filters = normalizeBroadcastFilters(payload.filters || {});
-      if (targetType === 'single_bot' && !targetBotId) {
-        return { totalRecipients: 0, excludedCount: filters.excludeChatIds.length };
+      if (targetType === 'single_bot') {
+        if (!targetBotId) {
+          return { totalRecipients: 0, excludedCount: filters.excludeChatIds.length };
+        }
+        const targetBot = await db
+          .select({ status: managedBots.status })
+          .from(managedBots)
+          .where(eq(managedBots.botId, targetBotId))
+          .get();
+        if (!targetBot || targetBot.status !== 'active') {
+          return { totalRecipients: 0, excludedCount: filters.excludeChatIds.length };
+        }
       }
 
       let activeBotIds = null;
@@ -578,10 +626,20 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
           throw new EndpointError('targetBotId is required for single_bot preview', { code: 'INVALID_INPUT' });
         }
         const bot = await db.select().from(managedBots).where(eq(managedBots.botId, targetBotId)).get();
-        if (!bot || !bot.token) {
-          throw new EndpointError('Target bot not found or unavailable', { code: 'NOT_FOUND' });
+        if (!bot || !bot.token || bot.status !== 'active') {
+          throw new EndpointError('Target bot not found or not active', { code: 'NOT_FOUND' });
         }
         sender = new BotApiClient(bot.token);
+      } else if (targetType === 'all_bots') {
+        const sampleBot = await db
+          .select()
+          .from(managedBots)
+          .where(eq(managedBots.status, 'active'))
+          .limit(1)
+          .get();
+        if (sampleBot?.token) {
+          sender = new BotApiClient(sampleBot.token);
+        }
       }
 
       try {
@@ -623,8 +681,18 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
           code: 'INVALID_INPUT',
         });
       }
-      if (targetType === 'single_bot' && !targetBotId) {
-        throw new EndpointError('targetBotId is required for single_bot broadcast', { code: 'INVALID_INPUT' });
+      if (targetType === 'single_bot') {
+        if (!targetBotId) {
+          throw new EndpointError('targetBotId is required for single_bot broadcast', { code: 'INVALID_INPUT' });
+        }
+        const targetBot = await db
+          .select({ status: managedBots.status })
+          .from(managedBots)
+          .where(eq(managedBots.botId, targetBotId))
+          .get();
+        if (!targetBot || targetBot.status !== 'active') {
+          throw new EndpointError('Target bot must be active to start broadcast', { code: 'INVALID_STATE' });
+        }
       }
 
       let totalRecipients = 0;
@@ -721,7 +789,12 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
           finishedAt: Math.floor(Date.now() / 1000),
           updatedAt: new Date(),
         })
-        .where(eq(broadcastJobs.id, jobId))
+        .where(
+          and(
+            eq(broadcastJobs.id, jobId),
+            inArray(broadcastJobs.status, ['queued', 'running', 'paused']),
+          ),
+        )
         .run();
       return { cancelled: jobId };
     }
@@ -748,7 +821,7 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
         throw new EndpointError('Cannot ban a root superadmin', { code: 'FORBIDDEN' });
       }
       if (!adminManager.isSuperAdmin(callerId)) {
-        const targetAdmin = await adminManager.getAdmin(chatId);
+        const targetAdmin = await adminManager.getAdminProfile(chatId);
         if (targetAdmin) {
           throw new EndpointError('Only root superadmins can ban platform admins', { code: 'FORBIDDEN' });
         }
@@ -821,7 +894,12 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
         throw new EndpointError('Only root superadmins can manage admins', { code: 'FORBIDDEN' });
       }
       const uid = Number(payload.userId);
-      if (!uid) throw new EndpointError('Valid userId required', { code: 'INVALID_INPUT' });
+      if (!Number.isSafeInteger(uid) || uid <= 0) {
+        throw new EndpointError('Valid positive userId required', { code: 'INVALID_INPUT' });
+      }
+      if (adminManager.isSuperAdmin(uid)) {
+        throw new EndpointError('Root superadmins are managed via .env SUPERADMIN_ID', { code: 'INVALID_INPUT' });
+      }
       await adminManager.upsertAdmin({
         userId: uid,
         role: payload.role === 'superadmin' ? 'superadmin' : 'admin',
@@ -838,7 +916,9 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
         throw new EndpointError('Only root superadmins can remove admins', { code: 'FORBIDDEN' });
       }
       const uid = Number(payload.userId);
-      if (!uid) throw new EndpointError('Valid userId required', { code: 'INVALID_INPUT' });
+      if (!Number.isSafeInteger(uid) || uid <= 0) {
+        throw new EndpointError('Valid positive userId required', { code: 'INVALID_INPUT' });
+      }
       await adminManager.removeAdmin(uid);
       return { removed: uid };
     }
@@ -898,10 +978,27 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
         throw new EndpointError('Confirmation phrase must be RESET', { code: 'INVALID_CONFIRMATION' });
       }
       if (!timingSafeEqualStr(payload.password, configuredPassword)) {
-        await kv.set(failKey, fails + 1, { ttl: 900 }).catch(() => {});
+        if (typeof kv.incr === 'function') {
+          await kv.incr(failKey, 1, { ttl: 900 }).catch(() => {});
+        } else {
+          await kv.set(failKey, fails + 1, { ttl: 900 }).catch(() => {});
+        }
         throw new EndpointError('Invalid Factory Reset password', { code: 'INVALID_PASSWORD' });
       }
       await kv.delete(failKey).catch(() => {});
+
+      // Collect dynamic worker lock keys before wiping tables
+      const dynamicLockKeys = [];
+      try {
+        const [jobRows, cleanupRows, botRows] = await Promise.all([
+          db.select({ id: broadcastJobs.id }).from(broadcastJobs).limit(100).all(),
+          db.select({ botId: botCleanups.botId }).from(botCleanups).limit(100).all(),
+          db.select({ botId: managedBots.botId }).from(managedBots).limit(200).all(),
+        ]);
+        for (const r of jobRows || []) dynamicLockKeys.push(`broadcast:lock:${r.id}`);
+        for (const r of cleanupRows || []) dynamicLockKeys.push(`cleanup:bot:lock:${r.botId}`);
+        for (const r of botRows || []) dynamicLockKeys.push(`poller:bot:${r.botId}`);
+      } catch {}
 
       const tablesToWipe = [
         scheduledDeletions,
@@ -937,7 +1034,12 @@ export default async function adminEndpoint(input = {}, ctx = {}) {
         'poller:next_tick',
         'watchdog:heartbeat',
         'deletions:heartbeat',
+        'deletions:cleanup:lock',
+        'healthcheck:last_run',
+        'healthcheck:lock',
+        'cleanup_bot:heartbeat',
         'manager:username',
+        ...dynamicLockKeys,
       ]) {
         try {
           await kv.delete(key);

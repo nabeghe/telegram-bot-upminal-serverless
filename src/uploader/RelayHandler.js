@@ -51,11 +51,14 @@ export class RelayHandler {
       return;
     }
 
-    const targetUserRow = await db
-      .select({ isBanned: botChats.isBanned })
-      .from(botChats)
-      .where(and(eq(botChats.botId, targetBot.botId), eq(botChats.chatId, userId)))
-      .get();
+    const isOwner = userId === Number(bot.ownerUserId);
+    const targetUserRow = !isOwner
+      ? await db
+          .select({ isBanned: botChats.isBanned })
+          .from(botChats)
+          .where(and(eq(botChats.botId, targetBot.botId), eq(botChats.chatId, userId)))
+          .get()
+      : null;
     if (targetUserRow?.isBanned) {
       await client.sendMessage({
         chat_id: chatId,
@@ -67,20 +70,22 @@ export class RelayHandler {
     const match = text.match(/^\/start(?:@\S+)?\s+(\S+)/i);
     if (match) {
       const payload = match[1].trim();
-      await this._sendRedirectWithForceJoin({
-        bot,
-        targetBot,
-        botSettings,
-        platformSettings,
-        client,
-        chatId,
-        userId,
-        userName,
-        payload,
-        lang,
-        isConfirmClick: false,
-      });
-      return;
+      if (/^[fb]-[A-Za-z0-9_-]{4,48}$/.test(payload)) {
+        await this._sendRedirectWithForceJoin({
+          bot,
+          targetBot,
+          botSettings,
+          platformSettings,
+          client,
+          chatId,
+          userId,
+          userName,
+          payload,
+          lang,
+          isConfirmClick: false,
+        });
+        return;
+      }
     }
 
     const mainLink = `https://t.me/${targetBot.username}`;
@@ -109,12 +114,20 @@ export class RelayHandler {
 
   async _resolveTarget(bot) {
     if (!bot.targetBotId) return null;
+    if (Number(bot.targetBotId) === Number(bot.botId)) return null;
     const targetBot = await db
       .select()
       .from(managedBots)
       .where(eq(managedBots.botId, Number(bot.targetBotId)))
       .get();
-    if (!targetBot || !targetBot.username || targetBot.status !== 'active') return null;
+    if (
+      !targetBot ||
+      !targetBot.username ||
+      targetBot.status !== 'active' ||
+      (targetBot.role && targetBot.role !== 'uploader')
+    ) {
+      return null;
+    }
     return targetBot;
   }
 
@@ -154,11 +167,14 @@ export class RelayHandler {
       return;
     }
 
-    const targetUserRow = await db
-      .select({ isBanned: botChats.isBanned })
-      .from(botChats)
-      .where(and(eq(botChats.botId, targetBot.botId), eq(botChats.chatId, userId)))
-      .get();
+    const isOwner = userId === Number(bot.ownerUserId);
+    const targetUserRow = !isOwner
+      ? await db
+          .select({ isBanned: botChats.isBanned })
+          .from(botChats)
+          .where(and(eq(botChats.botId, targetBot.botId), eq(botChats.chatId, userId)))
+          .get()
+      : null;
     if (targetUserRow?.isBanned) {
       await client.answerCallbackQuery({
         callback_query_id: callbackQuery.id,
@@ -208,6 +224,7 @@ export class RelayHandler {
     const targetBotSettings = mergeBotSettings(targetBot.settings, platformSettings);
     const check = await forceJoinService.checkAll({
       bot: targetBot,
+      relayBotId: bot.botId,
       botSettings: targetBotSettings,
       platformSettings,
       client,
@@ -232,7 +249,11 @@ export class RelayHandler {
         try {
           await client.editMessageText({ chat_id: chatId, message_id: promptMessageId, ...prompt });
           return false;
-        } catch {}
+        } catch (err) {
+          if (/message is not modified/i.test(String(err?.description || ''))) {
+            return false;
+          }
+        }
       }
       await client.sendMessage({ chat_id: chatId, ...prompt });
       return false;
@@ -254,8 +275,11 @@ export class RelayHandler {
     };
 
     const msgText = formatUploaderMessage('relay_redirect_message', vars, botSettings, lang);
+    const rawBtnTemplate =
+      String(botSettings?.messages?.relay_button_text || '').trim() ||
+      i18n.t('uploader:relay_button_text', {}, lang);
     const btnText =
-      formatUploaderMessage('relay_button_text', vars, botSettings, lang).trim() ||
+      rawBtnTemplate.replace(/\{([a-zA-Z0-9_]+)\}/g, (m, k) => (vars[k] != null ? String(vars[k]) : m)).trim() ||
       i18n.t('uploader:relay_button_text', {}, lang);
 
     const kb = inlineKeyboard()

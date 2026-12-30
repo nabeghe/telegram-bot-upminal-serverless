@@ -8,7 +8,6 @@ import { deleteManagedBotCascade } from '../services/ManagedBotCascade.js';
 const LOCK_KEY = 'healthcheck:lock';
 const LAST_RUN_KEY = 'healthcheck:last_run';
 const LOCK_TTL_SEC = 60;
-const LAST_RUN_TTL_SEC = 86400 * 35; // 35 days (supports up to 30-day intervals)
 // Keep batch size <= 6 so worst-case enqueues (6 cleanupBotData + 1 self-chain = 7) stay <= 10
 const BATCH_SIZE = 6;
 
@@ -175,15 +174,12 @@ export default async function checkBotsHealth(input = {}, ctx = {}) {
     if (batch && batch.length === BATCH_SIZE) {
       nextCursorId = batch[batch.length - 1].id;
     } else {
-      await kv.set(
-        LAST_RUN_KEY,
-        {
-          at: nowSec,
-          intervalHours,
-          ...stats,
-        },
-        { ttl: LAST_RUN_TTL_SEC },
-      );
+      // Omit TTL so KV persists across up to 30-day intervals without exceeding tgcloud's 30-day max TTL limit
+      await kv.set(LAST_RUN_KEY, {
+        at: nowSec,
+        intervalHours,
+        ...stats,
+      });
     }
   } finally {
     // Release lease-owned lock BEFORE self-chaining

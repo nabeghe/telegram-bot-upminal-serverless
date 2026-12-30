@@ -69,16 +69,16 @@
 ├── .agents/                     # قوانین (rules) و مهارت‌های (skills) مخصوص پروژه
 ├── scripts/build.js             # پایپ‌لاین بیلد esbuild + Vite + کنترل سقف 1MB
 ├── tgcloud.jsonc                # تنظیمات static Mini App و کرون‌جاب‌های پس‌زمینه
-├── tgcloud/schema.js            # اسکیمای ۲۰ جدولی SQLite (بدون Foreign Key)
+├── tgcloud/schema.js            # اسکیمای ۲۱ جدولی SQLite (بدون Foreign Key)
 ├── src/
 │   ├── core/                    # هسته Bot OS (Activity, RichMessage, i18n, RateLimiter, ChatTracker, AdminManager, BotApiClient)
 │   ├── locales/                 # فایل‌های زبان ماژولار (core, manager, uploader, admin) به فارسی و انگلیسی
 │   ├── activities/              # ۱۴ صفحه دکمه‌ای ربات مدیریت (شامل BotRelayActivity و MyVaultsActivity)
 │   ├── handlers/                # هندلرهای ربات مدیریت (message, callback_query, managed_bot, my_chat_member, pre_checkout_query)
-│   ├── services/                # ManagedBotService و BroadcastService (ساخت ربات، استارز، مخازن، انتقال فایل، ارسال همگانی)
+│   ├── services/                # ManagedBotService، ManagedBotCascade و BroadcastService (ساخت ربات، استارز، مخازن، انتقال فایل، پاکسازی دسته‌ای، ارسال همگانی)
 │   ├── uploader/                # موتور کامل آپلودر چندکاربره (InBotAdminPanel, Upload, Batch, ForceJoin, Delivery, Relay, Router)
-│   ├── tasks/                   # تسک‌های پس‌زمینه (pollManagedBots, pollerWatchdog, deleteMessages, cleanupDeletions, runBroadcast)
+│   ├── tasks/                   # تسک‌های پس‌زمینه (pollManagedBots, pollerWatchdog, deleteMessages, cleanupDeletions, runBroadcast, checkBotsHealth, cleanupBotData)
 │   ├── endpoints/admin.js       # اندپوینت RBAC پنل مدیریت مینی‌اپ (شامل Broadcast Studio، Monitor و Factory Reset)
 │   └── webapp/                  # فرانت‌اند React 19 + Tailwind CSS v4 پنل مدیریت فول‌اسکرین دسکتاپ (Sidebar + <dialog> Drawer)
-└── test/                        # تست‌های واحد و یکپارچگی (Vitest — ۱۳ فایل، ۵۱ تست)
+└── test/                        # تست‌های واحد و یکپارچگی (Vitest — ۱۷ فایل، ۸۱ تست)
 ```

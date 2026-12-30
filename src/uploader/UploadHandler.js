@@ -19,12 +19,13 @@ export function getMaxBatchFiles(platformSettings) {
 
 export function detectMedia(message) {
   if (!message) return null;
+  // Check animation BEFORE document because Telegram populates both fields on GIFs
+  if (message.animation) return { type: 'animation', fileName: message.animation.file_name || 'animation.gif' };
   if (message.document) return { type: 'document', fileName: message.document.file_name || 'document' };
   if (message.video) return { type: 'video', fileName: message.video.file_name || 'video.mp4' };
   if (message.photo?.length) return { type: 'photo', fileName: 'photo.jpg' };
   if (message.audio) return { type: 'audio', fileName: message.audio.file_name || message.audio.title || 'audio.mp3' };
   if (message.voice) return { type: 'voice', fileName: 'voice.ogg' };
-  if (message.animation) return { type: 'animation', fileName: message.animation.file_name || 'animation.gif' };
   if (message.video_note) return { type: 'video_note', fileName: 'video_note.mp4' };
   if (message.sticker) return { type: 'sticker', fileName: message.sticker.emoji ? `sticker_${message.sticker.emoji}` : 'sticker.webp' };
   return null;
@@ -508,6 +509,9 @@ export class UploadHandler {
     if (replicated.length === 1 && !firstMsg.media_group_id) {
       const one = replicated[0];
       await db.update(botFiles).set({ isActive: false }).where(eq(botFiles.id, one.fileId)).run();
+      if (statusMsg?.message_id) {
+        try { await client.deleteMessage({ chat_id: chatId, message_id: statusMsg.message_id }); } catch {}
+      }
       return {
         targetType: 'file',
         targetId: one.fileId,
@@ -532,6 +536,10 @@ export class UploadHandler {
       })
       .returning({ id: botBatches.id, secret: botBatches.secret });
 
+    if (statusMsg?.message_id) {
+      try { await client.deleteMessage({ chat_id: chatId, message_id: statusMsg.message_id }); } catch {}
+    }
+
     const batchId = inserted?.[0]?.id;
     if (!batchId) return null;
 
@@ -542,6 +550,7 @@ export class UploadHandler {
       fileCount: fileIds.length,
       secret: inserted[0].secret || secret,
       caption: null,
+      mediaGroupId: firstMsg.media_group_id ? String(firstMsg.media_group_id) : null,
     };
   }
 }

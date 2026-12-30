@@ -47,6 +47,10 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
+[dir="ltr"] body {
+  font-family: "Inter", "Vazirmatn", system-ui, -apple-system, sans-serif;
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
@@ -84,6 +88,15 @@ body {
 /* Safe-area utility classes for Telegram Fullscreen mode */
 .pt-tg-safe {
   padding-top: var(--safe-top);
+}
+
+.px-tg-safe {
+  padding-left: var(--safe-left);
+  padding-right: var(--safe-right);
+}
+
+.top-tg-toast {
+  top: calc(var(--safe-top) + 4rem);
 }
 
 .pb-tg-safe {

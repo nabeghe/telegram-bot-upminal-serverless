@@ -1,4 +1,4 @@
-import { api } from 'sdk';
+import { api, kv } from 'sdk';
 import { Activity } from '../core/activity/Activity.js';
 import { i18n } from '../core/i18n/I18n.js';
 import { richMessage, inlineKeyboard } from '../core/ui/RichMessage.js';
@@ -14,10 +14,24 @@ export class CreateBotActivity extends Activity {
 
   async render(ctx) {
     const lang = ctx.lang || 'fa';
+    if (!this.state.isRelay) {
+      // Clear any abandoned Relay creation marker so normal Uploader creation isn't hijacked
+      await kv.delete(`pending_bot_role:${ctx.userId}`).catch(() => {});
+    }
     const settings = await platformSettingsService.getAll();
     const quota = await getUserBotQuota(ctx.userId, settings);
 
-    if (!settings.allowNewBots || !quota.canCreate) {
+    if (!settings.allowNewBots) {
+      return {
+        ...richMessage()
+          .header('🚫', i18n.t('manager:create.title', {}, lang))
+          .quote(i18n.t('manager:create.disabled', {}, lang))
+          .build(),
+        keyboard: [],
+      };
+    }
+
+    if (!quota.canCreate) {
       const msgBuilder = richMessage()
         .header('🚫', i18n.t('manager:create.title', {}, lang))
         .quote(
@@ -34,7 +48,7 @@ export class CreateBotActivity extends Activity {
         );
 
       const kb = inlineKeyboard();
-      if (settings.allowNewBots && quota.canBuyMore) {
+      if (quota.canBuyMore) {
         kb.button(
           i18n.t('manager:create.btn_buy_slot', { price: quota.starPrice }, lang),
           'create:buy_slot',
@@ -62,7 +76,14 @@ export class CreateBotActivity extends Activity {
     if (data === 'create:buy_slot') {
       const settings = await platformSettingsService.getAll();
       const quota = await getUserBotQuota(ctx.userId, settings);
-      if (!quota.canBuyMore) return true;
+      if (!settings.allowNewBots || !quota.canBuyMore) {
+        await api.answerCallbackQuery({
+          callback_query_id: callbackQuery.id,
+          text: i18n.t(!settings.allowNewBots ? 'manager:create.disabled' : 'core:errors.unknown_action', {}, lang),
+          show_alert: true,
+        });
+        return true;
+      }
 
       await api.sendInvoice({
         chat_id: ctx.chatId,

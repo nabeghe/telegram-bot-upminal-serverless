@@ -13,7 +13,12 @@ import { BotApiClient } from '../core/telegram/BotApiClient.js';
 import { normalizeLang, i18n } from '../core/i18n/I18n.js';
 import { richMessage, inlineKeyboard } from '../core/ui/RichMessage.js';
 import { rateLimiter } from '../core/limits/RateLimiter.js';
-import { mergeBotSettings, resolvePublicBotUsername, resolveManagedBotLang } from '../services/ManagedBotService.js';
+import {
+  mergeBotSettings,
+  resolvePublicBotUsername,
+  resolveManagedBotLang,
+  deleteBatchCascade,
+} from '../services/ManagedBotService.js';
 import { formatUploaderMessage } from './MessageFormatter.js';
 import { generateBatchSecret } from './SecretGenerator.js';
 import { detectMedia, getMaxBatchFiles, uploadHandler } from './UploadHandler.js';
@@ -95,7 +100,7 @@ export class ManagedUpdateRouter {
     const chatId = first.chat.id;
     const userId = first.from.id;
 
-    if (userRow.isBanned) {
+    if (userRow.isBanned && Number(userId) !== Number(bot.ownerUserId)) {
       await client.sendMessage({
         chat_id: chatId,
         ...richMessage().quote(i18n.t('uploader:banned', {}, lang)).build(),
@@ -114,7 +119,12 @@ export class ManagedUpdateRouter {
         });
         return;
       }
-      const fallback = formatUploaderMessage('default_user', { user_name: userRow.name }, botSettings, lang);
+      const fallback = formatUploaderMessage(
+        'default_user',
+        { user_name: userRow.name, bot_username: bot.username },
+        botSettings,
+        lang,
+      );
       await client.sendMessage({ chat_id: chatId, ...richMessage().raw(fallback).build() });
       return;
     }
@@ -264,7 +274,7 @@ export class ManagedUpdateRouter {
     const chatId = message.chat.id;
     const userId = message.from.id;
 
-    if (userRow.isBanned) {
+    if (userRow.isBanned && Number(userId) !== Number(bot.ownerUserId)) {
       await client.sendMessage({
         chat_id: chatId,
         ...richMessage().quote(i18n.t('uploader:banned', {}, lang)).build(),
@@ -292,7 +302,7 @@ export class ManagedUpdateRouter {
     // 0. `/start` always takes precedence (deep-link retrieval OR reset to Admin Panel / Welcome)
     if (text.startsWith('/start')) {
       const payload = text.split(/\s+/)[1] || '';
-      if (payload.startsWith('f-') || payload.startsWith('b-')) {
+      if (/^[fb]-[A-Za-z0-9_-]{4,48}$/.test(payload)) {
         await this._deliverWithForceJoin({
           bot,
           botSettings,
@@ -481,7 +491,7 @@ export class ManagedUpdateRouter {
     const userRow = await this._upsertBotChat(bot, chat, callbackQuery.from, botSettings);
     const lang = userRow.lang;
 
-    if (userRow.isBanned) {
+    if (userRow.isBanned && Number(callbackQuery.from.id) !== Number(bot.ownerUserId)) {
       await client.answerCallbackQuery({
         callback_query_id: callbackQuery.id,
         text: i18n.t('uploader:banned', {}, lang),
@@ -490,15 +500,30 @@ export class ManagedUpdateRouter {
       return;
     }
 
+    const callerAccess = await resolveBotAdminAccess(bot, callbackQuery.from.id);
+    if (!callerAccess.isActive) {
+      const rl = await rateLimiter.check(
+        `bot:${bot.botId}`,
+        callbackQuery.from.id,
+        platformSettings?.rateLimitPerMinute ?? 25,
+      );
+      if (!rl.allowed) {
+        await client.answerCallbackQuery({
+          callback_query_id: callbackQuery.id,
+          text: i18n.t('core:errors.rate_limited', {}, lang),
+          show_alert: true,
+        });
+        return;
+      }
+    }
+
     if (data.startsWith('adm:')) {
-      const access = await resolveBotAdminAccess(bot, callbackQuery.from.id);
-      await inBotAdminPanel.handleCallback({ bot, client, callbackQuery, access, lang });
+      await inBotAdminPanel.handleCallback({ bot, client, callbackQuery, access: callerAccess, lang });
       return;
     }
 
     if (data === 'batch:start') {
-      const access = await resolveBotAdminAccess(bot, callbackQuery.from.id);
-      if (hasBotPerm(access, 'upload')) {
+      if (hasBotPerm(callerAccess, 'upload')) {
         await this._startBatchSession({
           bot,
           platformSettings,
@@ -515,9 +540,8 @@ export class ManagedUpdateRouter {
     if (data.startsWith('batch:finish:')) {
       const batchId = Number(data.split(':')[2]);
       const callerId = Number(callbackQuery.from.id);
-      const access = await resolveBotAdminAccess(bot, callerId);
-      if (!hasBotPerm(access, 'upload')) {
-        await client.answerCallbackQuery({ callback_query_id: callbackQuery.id, show_alert: true, text: i18n.t('core:errors.not_authorized', {}, lang) });
+      if (!hasBotPerm(callerAccess, 'upload')) {
+        await client.answerCallbackQuery({ callback_query_id: callbackQuery.id, show_alert: true, text: i18n.t('core:errors.unauthorized', {}, lang) });
         return;
       }
       const batch = await db
@@ -525,8 +549,8 @@ export class ManagedUpdateRouter {
         .from(botBatches)
         .where(and(eq(botBatches.id, batchId), eq(botBatches.botId, bot.botId)))
         .get();
-      if (!batch || batch.isActive || (!access.isOwner && Number(batch.uploaderUserId) !== callerId)) {
-        await client.answerCallbackQuery({ callback_query_id: callbackQuery.id, show_alert: true, text: i18n.t('core:errors.not_authorized', {}, lang) });
+      if (!batch || batch.isActive || (!callerAccess.isOwner && Number(batch.uploaderUserId) !== callerId)) {
+        await client.answerCallbackQuery({ callback_query_id: callbackQuery.id, show_alert: true, text: i18n.t('core:errors.unauthorized', {}, lang) });
         return;
       }
       await this._finishBatchSession({
@@ -535,7 +559,7 @@ export class ManagedUpdateRouter {
         chatId: chat.id,
         batchId,
         lang,
-        showManageButton: hasBotPerm(access, 'files'),
+        showManageButton: hasBotPerm(callerAccess, 'files'),
       });
       await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
       return;
@@ -544,9 +568,8 @@ export class ManagedUpdateRouter {
     if (data.startsWith('batch:cancel:')) {
       const batchId = Number(data.split(':')[2]);
       const callerId = Number(callbackQuery.from.id);
-      const access = await resolveBotAdminAccess(bot, callerId);
-      if (!hasBotPerm(access, 'upload')) {
-        await client.answerCallbackQuery({ callback_query_id: callbackQuery.id, show_alert: true, text: i18n.t('core:errors.not_authorized', {}, lang) });
+      if (!hasBotPerm(callerAccess, 'upload')) {
+        await client.answerCallbackQuery({ callback_query_id: callbackQuery.id, show_alert: true, text: i18n.t('core:errors.unauthorized', {}, lang) });
         return;
       }
       const batch = await db
@@ -554,8 +577,8 @@ export class ManagedUpdateRouter {
         .from(botBatches)
         .where(and(eq(botBatches.id, batchId), eq(botBatches.botId, bot.botId)))
         .get();
-      if (!batch || batch.isActive || (!access.isOwner && Number(batch.uploaderUserId) !== callerId)) {
-        await client.answerCallbackQuery({ callback_query_id: callbackQuery.id, show_alert: true, text: i18n.t('core:errors.not_authorized', {}, lang) });
+      if (!batch || batch.isActive || (!callerAccess.isOwner && Number(batch.uploaderUserId) !== callerId)) {
+        await client.answerCallbackQuery({ callback_query_id: callbackQuery.id, show_alert: true, text: i18n.t('core:errors.unauthorized', {}, lang) });
         return;
       }
       await this._cancelBatchSession({ bot, client, chatId: chat.id, batchId, lang });
@@ -713,7 +736,11 @@ export class ManagedUpdateRouter {
         try {
           await client.editMessageText({ chat_id: chatId, message_id: promptMessageId, ...prompt });
           return false;
-        } catch {}
+        } catch (err) {
+          if (/message is not modified/i.test(String(err?.description || ''))) {
+            return false;
+          }
+        }
       }
 
       await client.sendMessage({ chat_id: chatId, ...prompt });
@@ -726,6 +753,8 @@ export class ManagedUpdateRouter {
       } catch {}
     }
 
+    const nowSec = Math.floor(Date.now() / 1000);
+
     // Batch link (`b-<secret>`) vs Single file (`f-<secret>`)
     if (secret.startsWith('b-')) {
       const batch = await db
@@ -734,7 +763,10 @@ export class ManagedUpdateRouter {
         .where(and(eq(botBatches.botId, bot.botId), eq(botBatches.secret, secret)))
         .get();
 
-      if (batch && batch.isActive && batch.password) {
+      const batchExpired = batch?.expiresAt && batch.expiresAt > 0 && nowSec > batch.expiresAt;
+      const batchLimitHit = batch?.maxDownloads && batch.maxDownloads > 0 && (batch.downloadCount || 0) >= batch.maxDownloads;
+
+      if (batch && batch.isActive && batch.password && !batchExpired && !batchLimitHit) {
         await db
           .update(botChats)
           .set({ pendingPayload: `pwd:${secret}`, updatedAt: new Date() })
@@ -757,14 +789,17 @@ export class ManagedUpdateRouter {
       return true;
     }
 
-    // Check if the file is password-protected before delivering
+    // Check if the file is password-protected before delivering (after expiry/limit checks)
     const file = await db
       .select()
       .from(botFiles)
       .where(and(eq(botFiles.botId, bot.botId), eq(botFiles.secret, secret)))
       .get();
 
-    if (file && file.isActive && file.password) {
+    const fileExpired = file?.expiresAt && file.expiresAt > 0 && nowSec > file.expiresAt;
+    const fileLimitHit = file?.maxDownloads && file.maxDownloads > 0 && (file.downloadCount || 0) >= file.maxDownloads;
+
+    if (file && file.isActive && file.password && !fileExpired && !fileLimitHit) {
       await db
         .update(botChats)
         .set({ pendingPayload: `pwd:${secret}`, updatedAt: new Date() })
@@ -836,7 +871,7 @@ export class ManagedUpdateRouter {
       .where(and(eq(botChats.botId, bot.botId), eq(botChats.chatId, chatId)))
       .run();
     if (batchId) {
-      await db.delete(botBatches).where(and(eq(botBatches.id, Number(batchId)), eq(botBatches.botId, bot.botId))).run();
+      await deleteBatchCascade(bot.botId, Number(batchId));
     }
     await client.sendMessage({
       chat_id: chatId,
@@ -859,6 +894,9 @@ export class ManagedUpdateRouter {
 
     const count = Array.isArray(batch?.fileIds) ? batch.fileIds.length : 0;
     if (!batch || count === 0) {
+      if (batch) {
+        await db.delete(botBatches).where(and(eq(botBatches.id, batch.id), eq(botBatches.botId, bot.botId))).run();
+      }
       await client.sendMessage({
         chat_id: chatId,
         ...richMessage().quote(i18n.t('uploader:batch_empty', {}, lang)).build(),

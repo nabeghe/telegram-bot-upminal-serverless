@@ -14,7 +14,8 @@ export class BotListActivity extends Activity {
 
   async render(ctx) {
     const lang = ctx.lang || 'fa';
-    const page = Math.max(0, Number(this.state.page || 0));
+    const rawPage = Number(this.state.page || 0);
+    const page = Number.isFinite(rawPage) ? Math.max(0, Math.floor(rawPage)) : 0;
 
     const allBots = await db
       .select()
@@ -77,7 +78,8 @@ export class BotListActivity extends Activity {
       return true;
     }
     if (data.startsWith('botlist:page:')) {
-      const page = Math.max(0, Number(data.split(':')[2] || 0));
+      const n = Number(data.split(':')[2] || 0);
+      const page = Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
       await ctx.navigation.updateState(ctx.chatId, { page });
       await ctx.navigation.rerender(ctx.chatId, ctx);
       return true;

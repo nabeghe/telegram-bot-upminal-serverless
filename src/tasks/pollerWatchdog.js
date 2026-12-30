@@ -34,6 +34,7 @@ export default async function pollerWatchdog() {
     const stale = !hb || !hb.at || nowSec - Number(hb.at) > 45;
     if (stale) {
       await kv.delete(LOCK_KEY);
+      await kv.delete('poller:next_tick').catch(() => {});
       await tasks.enqueue('pollManagedBots', { trigger: 'watchdog' });
       restarted = true;
     }

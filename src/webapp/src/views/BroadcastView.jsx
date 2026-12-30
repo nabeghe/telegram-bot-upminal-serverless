@@ -73,6 +73,7 @@ export function BroadcastView({
   const [linkInput, setLinkInput] = useState('');
   const [confirmAction, setConfirmAction] = useState(null); // { type: 'cancel'|'delete', job }
   const [previewing, setPreviewing] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
   const jobs = broadcastData.jobs || [];
   const nowSec = broadcastData.nowSec || Math.floor(Date.now() / 1000);
@@ -91,12 +92,16 @@ export function BroadcastView({
     });
   };
 
-  // Inline keyboard row/button builders
+  // Inline keyboard row/button builders (Telegram max 8 rows x 4 buttons)
   const addButtonRow = () => {
-    setBroadcastForm((prev) => ({
-      ...prev,
-      buttons: [...(prev.buttons || []), [{ text: '', type: 'url', value: '', style: '' }]],
-    }));
+    setBroadcastForm((prev) => {
+      const current = prev.buttons || [];
+      if (current.length >= 8) return prev;
+      return {
+        ...prev,
+        buttons: [...current, [{ text: '', type: 'url', value: '', style: '' }]],
+      };
+    });
   };
 
   const addButtonToRow = (rowIdx) => {
@@ -210,7 +215,7 @@ export function BroadcastView({
                 >
                   <option value="">{t.broadcast.selectBot}</option>
                   {(broadcastData.bots || []).map((b) => (
-                    <option key={b.botId} value={b.botId}>
+                    <option key={b.botId} value={b.botId} disabled={b.status !== 'active'}>
                       @{b.username} — {b.reachableUsers} {t.broadcast.reachable} ({b.status})
                     </option>
                   ))}
@@ -330,6 +335,7 @@ export function BroadcastView({
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <input
+                    dir="ltr"
                     className={`${INPUT_CLS} font-mono`}
                     placeholder={t.broadcast.sourceChatIdPh}
                     value={broadcastForm.sourceChatId}
@@ -339,6 +345,7 @@ export function BroadcastView({
                     required
                   />
                   <input
+                    dir="ltr"
                     type="number"
                     min="1"
                     className={`${INPUT_CLS} font-mono`}
@@ -352,6 +359,7 @@ export function BroadcastView({
                 </div>
                 <textarea
                   rows="2"
+                  maxLength={1024}
                   className={INPUT_CLS}
                   placeholder={t.broadcast.captionOverridePh}
                   value={broadcastForm.captionOverride}
@@ -370,8 +378,9 @@ export function BroadcastView({
                 </span>
                 <button
                   type="button"
+                  disabled={buttons.length >= 8}
                   onClick={addButtonRow}
-                  className="h-7 px-2.5 rounded-md bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                  className="h-7 px-2.5 rounded-md bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-40 text-zinc-200 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>{t.broadcast.addRow}</span>
@@ -423,6 +432,7 @@ export function BroadcastView({
                             <option value="copy_text">{t.broadcast.btnTypeCopy}</option>
                           </select>
                           <input
+                            dir="ltr"
                             className={`${INPUT_CLS} sm:col-span-4 !min-h-[36px] text-xs font-mono`}
                             placeholder={
                               btn.type === 'copy_text'
@@ -448,6 +458,7 @@ export function BroadcastView({
                           </select>
                           <button
                             type="button"
+                            aria-label={t.bots.delete}
                             onClick={() => removeButton(rowIdx, btnIdx)}
                             className="sm:col-span-1 h-9 rounded-lg bg-red-500/12 hover:bg-red-500/20 border border-red-500/25 text-red-400 flex items-center justify-center cursor-pointer"
                           >
@@ -486,14 +497,28 @@ export function BroadcastView({
             <div className="flex flex-col sm:flex-row gap-2.5">
               <button
                 type="button"
-                disabled={previewing}
+                disabled={previewing || submitting}
                 onClick={handlePreviewClick}
-                className={`sm:w-auto ${BTN_SECONDARY}`}
+                className={`sm:w-auto ${BTN_SECONDARY} disabled:opacity-50`}
               >
                 <Eye className="w-4 h-4" />
                 <span>{t.broadcast.previewBtn}</span>
               </button>
-              <button type="submit" className={`flex-1 ${BTN_PRIMARY}`}>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={async (e) => {
+                  if (submitting) return;
+                  setSubmitting(true);
+                  try {
+                    await onStartBroadcast(e);
+                    setLinkInput('');
+                  } finally {
+                    setSubmitting(false);
+                  }
+                }}
+                className={`flex-1 ${BTN_PRIMARY} disabled:opacity-50`}
+              >
                 <Send className="w-4 h-4" />
                 <span>{t.broadcast.send}</span>
               </button>
@@ -753,7 +778,11 @@ export function BroadcastView({
             : t.bots.confirmDeleteBtn
         }
         cancelLabel={t.bots.cancelDelete}
-        busyLabel={t.bots.deleting}
+        busyLabel={
+          confirmAction?.type === 'cancel'
+            ? t.broadcast.confirmCancelBtn
+            : t.bots.deleting
+        }
         onCancel={() => setConfirmAction(null)}
         onConfirm={() =>
           confirmAction.type === 'cancel'

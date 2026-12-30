@@ -142,7 +142,23 @@ export default function App() {
       }
       setStats(data.stats);
       setSettings(data.settings || {});
-      skipInitialDashboardRef.current = true;
+      skipInitialDashboardRef.current = Boolean(data.stats);
+      // If this sub-admin lacks dashboard.view, route to their first permitted tab automatically
+      const isSuper = Boolean(data.admin?.isSuperAdmin || data.admin?.isRootSuperAdmin);
+      const perms = Array.isArray(data.admin?.permissions) ? data.admin.permissions : [];
+      const can = (p) => !p || isSuper || perms.includes('*') || perms.includes(p);
+      if (!can('dashboard.view')) {
+        const order = [
+          ['broadcast', 'settings.manage'],
+          ['sponsor', 'sponsor.manage'],
+          ['bots', 'bots.manage'],
+          ['users', 'users.manage'],
+          ['admins', 'admins.manage'],
+          ['settings', 'settings.manage'],
+        ];
+        const firstAllowed = order.find(([, perm]) => can(perm));
+        if (firstAllowed) setTab(firstAllowed[0]);
+      }
     } catch (e) {
       setError(e.message || 'Failed to load admin panel');
     } finally {
@@ -201,7 +217,7 @@ export default function App() {
       } catch (err) {
         if (reqId === requestSeqRef.current) notify(err.message);
       } finally {
-        if (showSpin && reqId === requestSeqRef.current) setRefreshing(false);
+        if (reqId === requestSeqRef.current) setRefreshing(false);
       }
     },
     [botsMeta.q, botsMeta.page, usersMeta.q, usersMeta.page, notify],
@@ -230,20 +246,24 @@ export default function App() {
     return () => clearInterval(timer);
   }, [tab, liveRefresh, loading, admin, loadTabData]);
 
+  const hasActiveBroadcast = useMemo(
+    () => (broadcastData.jobs || []).some((j) => j.status === 'queued' || j.status === 'running'),
+    [broadcastData.jobs],
+  );
+
   // Live 3s auto-refresh on Broadcast tab while any job is queued/running
   useEffect(() => {
-    if (tab !== 'broadcast' || !broadcastLiveRefresh || loading || !admin) return undefined;
-    const hasActive = (broadcastData.jobs || []).some(
-      (j) => j.status === 'queued' || j.status === 'running',
-    );
-    if (!hasActive) return undefined;
+    if (tab !== 'broadcast' || !broadcastLiveRefresh || !hasActiveBroadcast || loading || !admin) {
+      return undefined;
+    }
     const timer = setInterval(() => loadTabData('broadcast'), 3000);
     return () => clearInterval(timer);
-  }, [tab, broadcastLiveRefresh, broadcastData.jobs, loading, admin, loadTabData]);
+  }, [tab, broadcastLiveRefresh, hasActiveBroadcast, loading, admin, loadTabData]);
 
-  // Debounced live recipient estimator for Broadcast Studio
+  // Debounced live recipient estimator for Broadcast Studio (with cancellation guard)
   useEffect(() => {
     if (tab !== 'broadcast' || loading || !admin) return undefined;
+    let cancelled = false;
     const timer = setTimeout(async () => {
       setEstimatingBroadcast(true);
       try {
@@ -256,14 +276,17 @@ export default function App() {
             excludeChatIds: broadcastForm.excludeChatIdsText,
           },
         });
-        setEstimatedRecipients(res.totalRecipients ?? 0);
+        if (!cancelled) setEstimatedRecipients(res.totalRecipients ?? 0);
       } catch {
         // ignore transient estimate errors
       } finally {
-        setEstimatingBroadcast(false);
+        if (!cancelled) setEstimatingBroadcast(false);
       }
     }, 300);
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [
     tab,
     loading,
@@ -345,14 +368,15 @@ export default function App() {
 
   const handleDeleteBot = async (botId) => {
     try {
-      await callAdminApi('deleteManagedBot', { botId });
-      const remaining = bots.filter((b) => b.botId !== botId);
-      setBots(remaining);
+      const res = await callAdminApi('deleteManagedBot', { botId });
+      setBots((prev) => prev.filter((b) => b.botId !== botId));
       setBotsMeta((prev) => ({
         ...prev,
         total: Math.max(0, (prev.total || 0) - 1),
-        page: remaining.length === 0 && prev.page > 0 ? prev.page - 1 : prev.page,
+        page: bots.length <= 1 && prev.page > 0 ? prev.page - 1 : prev.page,
       }));
+      notify(res?.queued ? '⏳' : '✅');
+      loadTabData('bots');
     } catch (err) {
       notify(err.message);
     }
@@ -504,6 +528,21 @@ export default function App() {
       await callAdminApi('factoryReset', resetForm);
       setResetStep(0);
       setResetForm({ confirmPhrase: '', password: '' });
+      setMonitor(null);
+      setSponsors([]);
+      setBots([]);
+      setBotsMeta({ q: '', page: 0, total: 0 });
+      setUsers([]);
+      setUsersMeta({ q: '', page: 0, total: 0 });
+      setAdminsData({ rootAdmins: [], items: [], allPermissions: [] });
+      setBroadcastData({
+        managerReachable: 0,
+        managerByType: { private: 0, group: 0, supergroup: 0, channel: 0 },
+        allBotsReachableTotal: 0,
+        bots: [],
+        jobs: [],
+        nowSec: 0,
+      });
       notify(t.settings.resetDone);
       await loadBootstrap();
       setTab('dashboard');
@@ -516,7 +555,10 @@ export default function App() {
     (tsSec, nowSec) => {
       if (!tsSec) return t.monitor.never;
       const diff = Math.max(0, (nowSec || Math.floor(Date.now() / 1000)) - Number(tsSec));
-      return `${diff} ${t.monitor.ago}`;
+      if (diff < 60) return `${diff} ${t.monitor.ago}`;
+      if (diff < 3600) return `${Math.floor(diff / 60)}m`;
+      if (diff < 86400) return `${Math.floor(diff / 3600)}h`;
+      return `${Math.floor(diff / 86400)}d`;
     },
     [t.monitor.ago, t.monitor.never],
   );
@@ -672,6 +714,7 @@ export default function App() {
           t={t}
           monitor={monitor}
           liveRefresh={liveRefresh}
+          hasAdminPerm={hasAdminPerm}
           onToggleLive={() => setLiveRefresh((v) => !v)}
           onMonitorAction={handleMonitorAction}
           onClearCache={handleClearCache}
@@ -730,6 +773,7 @@ export default function App() {
           isRtl={isRtl}
           users={users}
           usersMeta={usersMeta}
+          canBan={hasAdminPerm('users.ban')}
           onSearchChange={(q) => setUsersMeta((prev) => ({ ...prev, q, page: 0 }))}
           onPageChange={(page) => setUsersMeta((prev) => ({ ...prev, page }))}
           onGrantSlot={handleGrantSlot}

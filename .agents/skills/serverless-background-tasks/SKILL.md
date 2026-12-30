@@ -23,10 +23,12 @@ Use this skill whenever you add, modify, debug, or optimize any file under `src/
    - Protect critical self-chaining workers with a Cron watchdog (`pollerWatchdog.js` recovers both `pollManagedBots` >45s stale and `broadcast_jobs` >120s stale with no active `broadcast:lock:<jobId>`).
 4. **Sequential Crons (1 at a time per bot, UTC only):**
    - Keep `pollerWatchdog` (`* * * * *`) and `cleanupDeletions` (`*/5 * * * *`) fast. Never run slow Bot API loops directly inside a Cron; dispatch to worker tasks (`deleteMessages`, `runBroadcast`, `pollManagedBots`).
-5. **Lease-Owned KV Locks:**
+5. **Lease-Owned KV Locks & 30-Day KV TTL Limit:**
    - Acquire with `kv.add(key, leaseId, { ttl })`.
    - Release ONLY if `(await kv.get(key)) === leaseId`.
    - Release the lock **before** enqueuing a short-delay self-continuation (`delay: 1..2`) so the next worker isn't locked out.
+   - `kv` / `cache` TTL MUST be in `[1, 2592000]` (max 30 days) or omitted (for persistent `kv` keys like `healthcheck:last_run`). Exceeding `2592000` throws `KvError: LIMIT_EXCEEDED`.
+   - Enqueue overflow polling shards **before** running direct bots in `pollManagedBots.js` so file-delivery auto-delete enqueues never starve shards.
 
 ## High-Scale Patterns Used in This Project
 

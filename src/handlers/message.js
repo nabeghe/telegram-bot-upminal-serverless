@@ -3,6 +3,7 @@ import { eq, and, sql } from 'sdk/db';
 import { chats, managedBots, starPayments } from '../../tgcloud/schema.js';
 import { chatTracker } from '../core/chat/ChatTracker.js';
 import { navigationManager } from '../core/activity/NavigationManager.js';
+import { Intent } from '../core/activity/Intent.js';
 import { adminManager } from '../core/auth/AdminManager.js';
 import { platformSettingsService } from '../core/settings/PlatformSettings.js';
 import { rateLimiter } from '../core/limits/RateLimiter.js';
@@ -48,7 +49,7 @@ export default async function handleMessage(message, ctx) {
         .get();
 
       if (!existingPayment) {
-        await db
+        const ins = await db
           .insert(starPayments)
           .values({
             userId,
@@ -57,16 +58,19 @@ export default async function handleMessage(message, ctx) {
             slotsGranted: 1,
             payload,
           })
+          .onConflictDoNothing({ target: starPayments.chargeId })
           .run();
 
-        await db
-          .update(chats)
-          .set({
-            extraBotSlots: sql`${chats.extraBotSlots} + 1`,
-            updatedAt: new Date(),
-          })
-          .where(eq(chats.chatId, chatId))
-          .run();
+        if (!ins || ins.rowsAffected === undefined || ins.rowsAffected > 0) {
+          await db
+            .update(chats)
+            .set({
+              extraBotSlots: sql`${chats.extraBotSlots} + 1`,
+              updatedAt: new Date(),
+            })
+            .where(eq(chats.chatId, chatId))
+            .run();
+        }
       }
 
       if (!isBanned) {
@@ -152,12 +156,27 @@ export default async function handleMessage(message, ctx) {
           ...richMessage().quote(i18n.t('manager:create.disabled', {}, lang)).build(),
           reply_markup: homeRk,
         });
+      } else {
+        await api.sendMessage({
+          chat_id: chatId,
+          ...richMessage().quote(i18n.t('core:errors.generic', {}, lang)).build(),
+          reply_markup: homeRk,
+        });
       }
       return;
     }
 
     const shouldNotify = await kv.add(`created_notice:${res.bot.botId}`, 1, { ttl: 30 }).catch(() => true);
     if (!shouldNotify) {
+      // Even if managed_bot handler already sent the inline notification, refresh the Home ReplyKeyboard
+      // when quota is exhausted so the Create Bot button reflects the updated state.
+      if (!quotaAfterCreate.canCreate) {
+        await api.sendMessage({
+          chat_id: chatId,
+          ...richMessage().header('🎉', i18n.t('manager:create.created_title', {}, lang)).build(),
+          reply_markup: homeRk,
+        });
+      }
       return;
     }
 
@@ -174,11 +193,13 @@ export default async function handleMessage(message, ctx) {
       .button(i18n.t('manager:create.btn_add_vault_now', {}, lang), `botlist:vaults:${res.bot.botId}`)
       .row();
 
-    await api.sendMessage({
-      chat_id: chatId,
-      ...richMessage().text('✅').build(),
-      reply_markup: homeRk,
-    });
+    if (!quotaAfterCreate.canCreate) {
+      await api.sendMessage({
+        chat_id: chatId,
+        ...richMessage().header('🎉', i18n.t('manager:create.created_title', {}, lang)).build(),
+        reply_markup: homeRk,
+      });
+    }
     await api.sendMessage({
       chat_id: chatId,
       ...msg,
@@ -241,25 +262,41 @@ export default async function handleMessage(message, ctx) {
   }
 
   // Global Persistent ReplyKeyboard Main Menu buttons (match both fa & en)
+  // Use FLAG_NEW_TASK so top-level tab switches never pile up stale wizard states in the back-stack.
   const matchesKey = (key) => text === i18n.t(key, {}, 'fa') || text === i18n.t(key, {}, 'en');
   if (matchesKey('manager:home.kb_my_bots')) {
-    await navigationManager.navigate(chatId, 'bot_list', { page: 0 }, navCtx, { forceNewMessage: true });
+    await navigationManager.navigate(chatId, 'bot_list', { page: 0 }, navCtx, {
+      flags: Intent.FLAG_NEW_TASK,
+      forceNewMessage: true,
+    });
     return;
   }
   if (matchesKey('manager:home.kb_my_vaults')) {
-    await navigationManager.navigate(chatId, 'my_vaults', { page: 0 }, navCtx, { forceNewMessage: true });
+    await navigationManager.navigate(chatId, 'my_vaults', { page: 0 }, navCtx, {
+      flags: Intent.FLAG_NEW_TASK,
+      forceNewMessage: true,
+    });
     return;
   }
   if (matchesKey('manager:home.btn_help')) {
-    await navigationManager.navigate(chatId, 'help', {}, navCtx, { forceNewMessage: true });
+    await navigationManager.navigate(chatId, 'help', {}, navCtx, {
+      flags: Intent.FLAG_NEW_TASK,
+      forceNewMessage: true,
+    });
     return;
   }
   if (matchesKey('manager:home.btn_create')) {
-    await navigationManager.navigate(chatId, 'create_bot', {}, navCtx, { forceNewMessage: true });
+    await navigationManager.navigate(chatId, 'create_bot', {}, navCtx, {
+      flags: Intent.FLAG_NEW_TASK,
+      forceNewMessage: true,
+    });
     return;
   }
   if (isAdmin && matchesKey('manager:home.btn_admin')) {
-    await navigationManager.navigate(chatId, 'admin_launch', {}, navCtx, { forceNewMessage: true });
+    await navigationManager.navigate(chatId, 'admin_launch', {}, navCtx, {
+      flags: Intent.FLAG_NEW_TASK,
+      forceNewMessage: true,
+    });
     return;
   }
   if (matchesKey('core:lang.switch_btn')) {

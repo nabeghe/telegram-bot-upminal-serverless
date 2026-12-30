@@ -84,7 +84,12 @@ export class BotDetailActivity extends Activity {
       );
     }
     if (bot.lastError) {
-      cardRows.push({ icon: '⚠️', label: i18n.t('manager:bots.label_error', {}, lang), value: bot.lastError, code: true });
+      cardRows.push({
+        icon: '⚠️',
+        label: i18n.t('manager:bots.label_error', {}, lang),
+        value: String(bot.lastError).slice(0, 250),
+        code: true,
+      });
     }
 
     const msgBuilder = richMessage()
@@ -120,7 +125,7 @@ export class BotDetailActivity extends Activity {
     if (bot.status !== 'suspended') {
       if (bot.status === 'active') {
         kb.button(i18n.t('manager:bots.btn_pause', {}, lang), 'bot:toggle_status');
-      } else {
+      } else if (bot.status === 'paused') {
         kb.button(i18n.t('manager:bots.btn_resume', {}, lang), 'bot:toggle_status', { style: 'success' });
       }
       kb.button(i18n.t('manager:bots.btn_rotate_token', {}, lang), 'bot:rotate_token').row();
@@ -202,7 +207,7 @@ export class BotDetailActivity extends Activity {
         });
         return true;
       }
-      await ctx.navigation.updateState(ctx.chatId, { confirmRotate: true });
+      await ctx.navigation.updateState(ctx.chatId, { confirmRotate: true, confirmDelete: false });
       await ctx.navigation.rerender(ctx.chatId, ctx);
       return true;
     }
@@ -220,18 +225,21 @@ export class BotDetailActivity extends Activity {
         });
         return true;
       }
-      await rotateManagedBotToken(botId);
-      await api.answerCallbackQuery({
-        callback_query_id: callbackQuery.id,
-        text: i18n.t('manager:bots.token_rotated', { username: bot.username }, lang),
-        show_alert: true,
-      });
-      await ctx.navigation.updateState(ctx.chatId, { confirmRotate: false });
+      try {
+        await rotateManagedBotToken(botId);
+        await api.answerCallbackQuery({
+          callback_query_id: callbackQuery.id,
+          text: i18n.t('manager:bots.token_rotated', { username: bot.username }, lang),
+          show_alert: true,
+        });
+      } finally {
+        await ctx.navigation.updateState(ctx.chatId, { confirmRotate: false });
+      }
       await ctx.navigation.rerender(ctx.chatId, ctx);
       return true;
     }
     if (data === 'bot:delete_ask') {
-      await ctx.navigation.updateState(ctx.chatId, { confirmDelete: true });
+      await ctx.navigation.updateState(ctx.chatId, { confirmDelete: true, confirmRotate: false });
       await ctx.navigation.rerender(ctx.chatId, ctx);
       return true;
     }

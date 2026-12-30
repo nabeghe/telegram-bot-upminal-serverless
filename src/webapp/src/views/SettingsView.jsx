@@ -19,7 +19,7 @@ export function SettingsView({
     ['extraBotStarPrice', t.settings.starPrice, 0],
     ['maxTotalBotsPerUser', t.settings.maxTotalBots, 0],
     ['maxVaultsPerBot', t.settings.maxVaults, 1],
-    ['maxBatchFiles', t.settings.maxBatchFiles, 1],
+    ['maxBatchFiles', t.settings.maxBatchFiles, 0],
     ['defaultAutoDeleteSeconds', t.settings.autoDelete, 0],
     ['globalForceJoinCacheTtl', t.settings.globalCacheTtl, 10],
     ['rateLimitPerMinute', t.settings.rateLimit, 1],
@@ -175,6 +175,7 @@ export function SettingsView({
                     {t.settings.supportMsgEn}
                   </label>
                   <textarea
+                    dir="ltr"
                     rows="2"
                     className={INPUT_CLS}
                     value={settings.supportMessageEn || ''}
@@ -202,6 +203,7 @@ export function SettingsView({
                     {t.settings.sponsorMsgEn}
                   </label>
                   <textarea
+                    dir="ltr"
                     rows="2"
                     className={INPUT_CLS}
                     value={settings.sponsorMessageEn || ''}

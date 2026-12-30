@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Zap, PlayCircle, Trash2, Eraser, ShieldCheck } from 'lucide-react';
 import { Panel, KpiCard, StatusBadge, EmptyState, BTN_SECONDARY } from '../components/ui.jsx';
 
@@ -6,12 +6,26 @@ export function MonitorView({
   t,
   monitor,
   liveRefresh,
+  hasAdminPerm = () => true,
   onToggleLive,
   onMonitorAction,
   onClearCache,
   formatAgo,
 }) {
+  const [busyKey, setBusyKey] = useState('');
   const deletions = monitor?.recentDeletions || [];
+  const canSettings = hasAdminPerm('settings.manage');
+  const canSponsor = hasAdminPerm('sponsor.manage');
+
+  const runAction = async (key, fn) => {
+    if (busyKey) return;
+    setBusyKey(key);
+    try {
+      await fn();
+    } finally {
+      setBusyKey('');
+    }
+  };
 
   return (
     <div className="space-y-5">
@@ -83,64 +97,81 @@ export function MonitorView({
           </div>
 
           {/* Worker Controls & Cache Flush */}
-          <Panel title={t.monitor.actionsTitle}>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              <button
-                type="button"
-                onClick={() => onMonitorAction('runCleanupNow')}
-                className={BTN_SECONDARY}
-              >
-                <Zap className="w-4 h-4 text-zinc-300" />
-                <span>{t.monitor.runCleanup}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onMonitorAction('wakePollerNow')}
-                className={BTN_SECONDARY}
-              >
-                <PlayCircle className="w-4 h-4 text-emerald-400" />
-                <span>{t.monitor.wakePoller}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onMonitorAction('runBotHealthCheckNow')}
-                className={BTN_SECONDARY}
-              >
-                <ShieldCheck className="w-4 h-4 text-sky-400" />
-                <span>{t.monitor.runHealthCheck}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onMonitorAction('purgeCompletedDeletions')}
-                className={BTN_SECONDARY}
-              >
-                <Trash2 className="w-4 h-4 text-zinc-400" />
-                <span>{t.monitor.purgeDone}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onClearCache('all')}
-                className="min-h-[40px] px-3.5 rounded-lg bg-amber-500/12 hover:bg-amber-500/20 border border-amber-500/25 text-amber-300 text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
-              >
-                <Eraser className="w-4 h-4" />
-                <span>{t.monitor.clearAllCache}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onClearCache('global')}
-                className={BTN_SECONDARY}
-              >
-                {t.monitor.clearGlobalCache}
-              </button>
-              <button
-                type="button"
-                onClick={() => onClearCache('bot')}
-                className={BTN_SECONDARY}
-              >
-                {t.monitor.clearBotCache}
-              </button>
-            </div>
-          </Panel>
+          {(canSettings || canSponsor) && (
+            <Panel title={t.monitor.actionsTitle}>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {canSettings && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={Boolean(busyKey)}
+                      onClick={() => runAction('cleanup', () => onMonitorAction('runCleanupNow'))}
+                      className={`${BTN_SECONDARY} disabled:opacity-50`}
+                    >
+                      <Zap className="w-4 h-4 text-zinc-300" />
+                      <span>{t.monitor.runCleanup}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(busyKey)}
+                      onClick={() => runAction('poller', () => onMonitorAction('wakePollerNow'))}
+                      className={`${BTN_SECONDARY} disabled:opacity-50`}
+                    >
+                      <PlayCircle className="w-4 h-4 text-emerald-400" />
+                      <span>{t.monitor.wakePoller}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(busyKey)}
+                      onClick={() => runAction('health', () => onMonitorAction('runBotHealthCheckNow'))}
+                      className={`${BTN_SECONDARY} disabled:opacity-50`}
+                    >
+                      <ShieldCheck className="w-4 h-4 text-sky-400" />
+                      <span>{t.monitor.runHealthCheck}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(busyKey)}
+                      onClick={() => runAction('purge', () => onMonitorAction('purgeCompletedDeletions'))}
+                      className={`${BTN_SECONDARY} disabled:opacity-50`}
+                    >
+                      <Trash2 className="w-4 h-4 text-zinc-400" />
+                      <span>{t.monitor.purgeDone}</span>
+                    </button>
+                  </>
+                )}
+                {canSponsor && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={Boolean(busyKey)}
+                      onClick={() => runAction('cache_all', () => onClearCache('all'))}
+                      className="min-h-[40px] px-3.5 rounded-lg bg-amber-500/12 hover:bg-amber-500/20 border border-amber-500/25 text-amber-300 text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      <Eraser className="w-4 h-4" />
+                      <span>{t.monitor.clearAllCache}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(busyKey)}
+                      onClick={() => runAction('cache_global', () => onClearCache('global'))}
+                      className={`${BTN_SECONDARY} disabled:opacity-50`}
+                    >
+                      {t.monitor.clearGlobalCache}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(busyKey)}
+                      onClick={() => runAction('cache_bot', () => onClearCache('bot'))}
+                      className={`${BTN_SECONDARY} disabled:opacity-50`}
+                    >
+                      {t.monitor.clearBotCache}
+                    </button>
+                  </>
+                )}
+              </div>
+            </Panel>
+          )}
 
           {/* Scheduled Deletions Queue (Table on Desktop, Cards on Mobile) */}
           <Panel title={t.monitor.recentQueue}>

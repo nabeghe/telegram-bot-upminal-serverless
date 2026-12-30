@@ -58,7 +58,7 @@ const SETTINGS_VALIDATORS = {
   maxTotalBotsPerUser: clampInt(0, 1000),
   maxVaultsPerBot: clampInt(1, 50),
   maxForceJoinPerBot: clampInt(1, 50),
-  maxBatchFiles: clampInt(1, 100),
+  maxBatchFiles: clampInt(0, 100),
   defaultAutoDeleteSeconds: clampInt(0, 86400 * 7),
   defaultForceJoinCacheTtl: clampInt(10, 86400),
   globalForceJoinCacheTtl: clampInt(10, 86400),

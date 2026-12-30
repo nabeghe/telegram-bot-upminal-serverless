@@ -68,8 +68,11 @@ async function pollSingleBot(bot, platformSettings) {
     // On transient 409 conflict, retry quickly instead of 30s stall
     const backoff = isRevoked ? 3600 : code === 409 ? 3 : 15;
 
+    const rawErr = String(err?.description || err?.message || 'Polling failed')
+      .replace(/bot\d+:[A-Za-z0-9_-]+/gi, 'bot<REDACTED>')
+      .slice(0, 250);
     const errorPatch = {
-      lastError: String(err?.description || err?.message || 'Polling failed').slice(0, 250),
+      lastError: rawErr,
       nextPollAt: nowSec + backoff,
       updatedAt: new Date(),
     };
@@ -157,11 +160,10 @@ export default async function pollManagedBots(input = {}, ctx = {}) {
       const direct = dueBots.slice(0, 8);
       const overflow = dueBots.slice(8);
 
-      await Promise.all(direct.map((b) => pollSingleBot(b, platformSettings)));
-
+      // Enqueue up to 2 overflow shards BEFORE running direct bots so downstream auto-delete
+      // enqueues inside direct bots can never starve overflow shards of the 10-enqueue cap.
       if (overflow.length > 0) {
         const chunkSize = 8;
-        // Cap overflow shards to at most 2 per tick to stay safely within the 10-enqueue limit
         for (let i = 0; i < overflow.length && i < chunkSize * 2; i += chunkSize) {
           const ids = overflow.slice(i, i + chunkSize).map((b) => b.botId);
           try {
@@ -169,6 +171,8 @@ export default async function pollManagedBots(input = {}, ctx = {}) {
           } catch {}
         }
       }
+
+      await Promise.all(direct.map((b) => pollSingleBot(b, platformSettings)));
     }
   } finally {
     if (!isShard) {

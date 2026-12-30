@@ -27,6 +27,7 @@
   },
   "create": {
     "title": "Create a New Uploader Bot",
+    "disabled": "🚫 Creating new bots is currently disabled by platform administrators.",
     "desc": "Tap the button below to open Telegram's native Managed Bot dialog and connect your new uploader bot automatically.",
     "limit_reached": "⚠️ You have reached the maximum allowed bots ({max}).",
     "limit_reached_quota": "⚠️ You have used your current bot quota ({owned} / {max} — {free} free + {extra} extra slots).",
@@ -85,11 +86,12 @@
     "deleted_ok": "✅ @{username} has been deleted.",
     "token_rotated": "✅ Token for @{username} was rotated and synced.",
     "suspended_notice": "🚫 This bot has been suspended by a platform admin.\nReason: {reason}",
+    "status_suspended": "🚫 This bot is suspended and its token cannot be rotated.",
     "profile_edit_tip": "🎨 <b>Customize Bot Profile:</b> To change your bot's name, profile photo, Description, or About text, open @{username} in Telegram and tap <b>Edit</b> on its profile page."
   },
   "vaults": {
     "title": "Backup Vaults (Optional) — @{username}",
-    "desc": "Your bot works out of the box using your private chat (PV) as default storage. Vault channels are completely optional — use them for automatic backup, failover if PV messages are cleared, and 1-tap cross-bot migration. Active count: {count} / {max}",
+    "desc": "Your bot works out of the box using your private chat (PV) as default storage. Vault channels are completely optional — use them for automatic backup, failover if PV messages are cleared, and 1-tap cross-bot migration. Current count: {count} / {max}",
     "empty": "No backup vault channels registered yet (your bot is already working using your PV as default storage).\n\n📌 To add an optional backup vault:\n1. Create a private channel.\n2. Tap «➕ Add @{username} as Channel Admin» below and grant Post Messages permission.\n3. Tap «➕ Register New Vault Channel» and send the channel ID, @username, or forward any message from that channel.",
     "btn_add": "➕ Register New Vault Channel",
     "btn_direct_admin": "➕ Add @{username} as Channel Admin",
@@ -113,7 +115,7 @@
     "title": "Your Backup Vault Channels",
     "desc": "A Vault Channel is an optional private Telegram channel used for backing up uploaded files. Your bots work without a vault using PV by default, while adding backup vaults gives you:\n\n● Links stay alive even if you delete messages in your bot PV chat.\n● Vaults are saved separately from individual bots — link one vault to multiple bots or attach it to a new bot anytime and transfer files in 1 tap without re-uploading.",
     "list_summary": "📊 Total: {total} vaults • Page {page} of {total_pages}",
-    "empty": "No vault channels registered yet.\nTo add your first vault, open a bot under «🤖 My Bots» and tap «🗄 Vaults».",
+    "empty": "No vault channels registered yet.\nTo add your first vault, open a bot under «🤖 My Bots» and tap «🗄 Backup Vaults».",
     "removed_ok": "✅ Vault channel «{title}» removed from your list."
   },
   "relay": {
@@ -189,6 +191,7 @@
     "btn_mode_quota": "🎯 Quota (Target Joins)",
     "ask_quota": "Send the target join count (e.g. 500):",
     "added_ok": "✅ Force-join channel «{title}» added.\n\nℹ️ Note: You (the owner) and bot admins are exempt from force-join — test with a non-admin account to verify.",
+    "limit_reached": "⚠️ You have reached the maximum allowed force-join channels ({max}) for this bot.",
     "btn_toggle": "Toggle Active",
     "btn_remove": "🗑 Remove",
     "confirm_remove": "⚠️ Are you sure you want to remove force-join channel «{title}» and its membership cache?",
@@ -196,7 +199,7 @@
   },
   "bot_admins": {
     "title": "Admins & Uploaders — @{username}",
-    "desc": "Active users (🟢) listed here can upload files directly to @{username} and receive download links. Tap any admin to toggle upload access.",
+    "desc": "Active users (🟢) listed here can manage @{username} according to their granular permissions. Tap any admin to configure their permissions.",
     "empty": "Only you (the bot owner) can upload files right now.",
     "btn_add": "➕ Add Uploader Admin",
     "btn_pick_user": "👤 Pick User from Telegram",
@@ -205,7 +208,8 @@
     "added_ok": "✅ {user_id} has been added as an uploader admin.",
     "btn_remove": "🗑 Remove Admin",
     "confirm_remove": "⚠️ Are you sure you want to remove sub-admin «{name}»? All their permissions will be revoked immediately.",
-    "btn_confirm_remove": "🗑 Yes, Remove Admin"
+    "btn_confirm_remove": "🗑 Yes, Remove Admin",
+    "btn_back_list": "📋 Admins List"
   },
   "bot_users": {
     "title": "Bot Users — @{username}",
@@ -262,7 +266,7 @@
     "sec_relay_body": "● An optional <b>Relay Bot</b> does not send media files directly; it simply redirects users via a button to your active Uploader Bot.\n● <b>Key Benefit:</b> All public download links use the Relay Bot's @username.\n● Whenever you want to change your bot's username, upgrade, or migrate to a new Uploader Bot, create the new bot, attach your vault from «<b>🗄 My Vaults</b>», and switch the target under «<b>🔀 Relay Bot</b>» — <b>every old link in your channels keeps working!</b>\n● You can customize the Relay welcome message, redirect text, and button label.",
     "sec_access_btn": "Force-Join & Admins",
     "sec_access_title": "Force-Join, Sub-Admins & Users",
-    "sec_access_body": "● <b>Custom Force-Join:</b> Under «<b>📢 Force Join</b>», require users to join specific channels/groups before downloading. Supports «<b>Permanent</b>» or «<b>Quota</b>» (target joins) modes, and can apply to Uploader only, Relay only, or Both.\n● <b>Sub-Admins & Granular Permissions:</b> Both under «<b>👮 Admins</b>» here and directly inside your own bot, add sub-admins via Telegram's user picker and visually toggle individual permissions (Upload, Manage Files, Delete, Stats, Manage Admins).\n● <b>User Management:</b> Under «<b>👥 Users</b>», view reachable, blocked, and banned user stats and ban/unban any user by numeric ID.",
+    "sec_access_body": "● <b>Custom Force-Join:</b> Under «<b>📢 Force Join</b>», require users to join specific channels/groups before downloading. Supports «<b>Permanent</b>» or «<b>Quota</b>» (target joins) modes, and can apply to Uploader only, Relay only, or Both.\n● <b>Sub-Admins & Granular Permissions:</b> Both under «<b>👮 Admins</b>» here and directly inside your own bot, add sub-admins via Telegram's user picker and visually toggle individual permissions (Upload, Manage Files, Delete, Force-Join, Global Settings, Stats, Manage Admins).\n● <b>User Management:</b> Under «<b>👥 Users</b>», view reachable, blocked, and banned user stats and ban/unban any user by numeric ID.",
     "sec_settings_btn": "Settings, Quota & Stars",
     "sec_settings_title": "Bot Settings, Quota & Telegram Stars",
     "sec_settings_body": "● <b>Global Bot Settings:</b> Both in the Manager Bot («<b>⚙️ Settings & Messages</b>») and directly inside your own created bot («<b>⚙️ Bot Settings</b>»), you can toggle auto-delete (with 10–60s presets or custom seconds), toggle forward/save protection for all files, set your bot's language mode («<b>Bilingual</b>», «<b>Persian Only</b>», or «<b>English Only</b>»), and customize every bot message.\n● <b>Bot Quota & Stars:</b> Every account includes free bot slots, and you can permanently unlock extra bot slots anytime using «<b>⭐️ Telegram Stars</b>».\n● <b>Language:</b> Switch the Manager Bot interface between Persian and English anytime from the main menu."

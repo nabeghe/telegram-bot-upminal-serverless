@@ -8,6 +8,7 @@ export function UsersView({
   isRtl,
   users,
   usersMeta,
+  canBan = true,
   onSearchChange,
   onPageChange,
   onGrantSlot,
@@ -93,24 +94,28 @@ export function UsersView({
                         <div className="flex items-center justify-end gap-1.5">
                           <button
                             type="button"
+                            aria-label={`${t.users.slots} +1`}
+                            title={`${t.users.slots} +1`}
                             onClick={() => onGrantSlot(u.chatId)}
                             className="h-8 px-2.5 rounded-lg bg-amber-500/12 hover:bg-amber-500/20 border border-amber-500/25 text-amber-300 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
                           >
                             <Star className="w-3.5 h-3.5" />
                             <span>+1</span>
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => handleBanClick(u)}
-                            className={`h-8 px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
-                              u.isBanned
-                                ? 'bg-emerald-500/12 hover:bg-emerald-500/20 border-emerald-500/25 text-emerald-300'
-                                : 'bg-red-500/12 hover:bg-red-500/20 border-red-500/25 text-red-300'
-                            }`}
-                          >
-                            <Ban className="w-3.5 h-3.5" />
-                            <span>{u.isBanned ? t.users.unban : t.users.ban}</span>
-                          </button>
+                          {canBan && (
+                            <button
+                              type="button"
+                              onClick={() => handleBanClick(u)}
+                              className={`h-8 px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                                u.isBanned
+                                  ? 'bg-emerald-500/12 hover:bg-emerald-500/20 border-emerald-500/25 text-emerald-300'
+                                  : 'bg-red-500/12 hover:bg-red-500/20 border-red-500/25 text-red-300'
+                              }`}
+                            >
+                              <Ban className="w-3.5 h-3.5" />
+                              <span>{u.isBanned ? t.users.unban : t.users.ban}</span>
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -139,24 +144,27 @@ export function UsersView({
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
+                    aria-label={`${t.users.slots} +1`}
                     onClick={() => onGrantSlot(u.chatId)}
                     className="min-h-[36px] px-2.5 rounded-lg bg-amber-500/12 border border-amber-500/25 text-amber-300 text-xs font-semibold inline-flex items-center gap-1"
                   >
                     <Star className="w-3.5 h-3.5" />
                     +1
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => handleBanClick(u)}
-                    className={`min-h-[36px] px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 ${
-                      u.isBanned
-                        ? 'bg-emerald-500/12 border-emerald-500/25 text-emerald-300'
-                        : 'bg-red-500/12 border-red-500/25 text-red-300'
-                    }`}
-                  >
-                    <Ban className="w-3.5 h-3.5" />
-                    {u.isBanned ? t.users.unban : t.users.ban}
-                  </button>
+                  {canBan && (
+                    <button
+                      type="button"
+                      onClick={() => handleBanClick(u)}
+                      className={`min-h-[36px] px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 ${
+                        u.isBanned
+                          ? 'bg-emerald-500/12 border-emerald-500/25 text-emerald-300'
+                          : 'bg-red-500/12 border-red-500/25 text-red-300'
+                      }`}
+                    >
+                      <Ban className="w-3.5 h-3.5" />
+                      {u.isBanned ? t.users.unban : t.users.ban}
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
@@ -190,7 +198,7 @@ export function UsersView({
         }
         confirmLabel={t.users.confirmBanBtn}
         cancelLabel={t.bots.cancelDelete}
-        busyLabel={t.bots.deleting}
+        busyLabel={t.users.confirmBanBtn}
         onCancel={() => setConfirmBanUser(null)}
         onConfirm={() => onToggleBan(confirmBanUser.chatId)}
       />

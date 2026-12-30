@@ -41,6 +41,7 @@ export function SponsorView({
               required
             />
             <input
+              dir="ltr"
               className={INPUT_CLS}
               placeholder={t.sponsor.linkPh}
               value={sponsorForm.inviteLink}
@@ -71,19 +72,24 @@ export function SponsorView({
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <input
+                dir="ltr"
                 className={INPUT_CLS}
                 placeholder={t.sponsor.chatIdPh}
                 value={sponsorForm.chatId}
                 onChange={(e) => setSponsorForm({ ...sponsorForm, chatId: e.target.value })}
+                required={sponsorForm.checkMode === 'real_check'}
               />
               <input
                 type="number"
                 min="0"
                 className={INPUT_CLS}
                 placeholder={t.sponsor.impressionsPh}
-                value={sponsorForm.targetImpressions}
+                value={sponsorForm.targetImpressions === 0 ? '' : sponsorForm.targetImpressions}
                 onChange={(e) =>
-                  setSponsorForm({ ...sponsorForm, targetImpressions: Number(e.target.value) })
+                  setSponsorForm({
+                    ...sponsorForm,
+                    targetImpressions: e.target.value === '' ? 0 : Number(e.target.value),
+                  })
                 }
               />
             </div>
@@ -154,6 +160,7 @@ export function SponsorView({
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
+                      aria-label={ch.isActive ? t.bots.suspend : t.bots.unsuspend}
                       onClick={() => onToggleSponsor(ch)}
                       className={`w-9 h-9 rounded-lg border flex items-center justify-center cursor-pointer ${
                         ch.isActive
@@ -169,6 +176,7 @@ export function SponsorView({
                     </button>
                     <button
                       type="button"
+                      aria-label={t.bots.delete}
                       onClick={() => setConfirmChannel(ch)}
                       className="w-9 h-9 rounded-lg bg-red-500/12 hover:bg-red-500/20 border border-red-500/25 text-red-400 flex items-center justify-center cursor-pointer"
                     >

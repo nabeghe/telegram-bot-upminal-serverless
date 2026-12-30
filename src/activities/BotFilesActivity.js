@@ -35,7 +35,7 @@ export class BotFilesActivity extends Activity {
           .header('⏱', i18n.t('manager:files.btn_edit_delete', {}, lang))
           .quote(i18n.t('manager:files.ask_delete_sec', {}, lang))
           .build(),
-        keyboard: [],
+        keyboard: inlineKeyboard().button(i18n.t('core:nav.cancel', {}, lang), 'file:cancel_edit', { style: 'danger' }).row().buildRows(),
       };
     }
     if (this.state.step === 'edit_caption') {
@@ -44,7 +44,7 @@ export class BotFilesActivity extends Activity {
           .header('✏️', i18n.t('manager:files.btn_edit_caption', {}, lang))
           .quote(i18n.t('manager:files.ask_caption', {}, lang))
           .build(),
-        keyboard: [],
+        keyboard: inlineKeyboard().button(i18n.t('core:nav.cancel', {}, lang), 'file:cancel_edit', { style: 'danger' }).row().buildRows(),
       };
     }
     if (this.state.step === 'edit_password') {
@@ -53,7 +53,7 @@ export class BotFilesActivity extends Activity {
           .header('🔐', i18n.t('manager:files.btn_edit_password', {}, lang))
           .quote(i18n.t('manager:files.ask_password', {}, lang))
           .build(),
-        keyboard: [],
+        keyboard: inlineKeyboard().button(i18n.t('core:nav.cancel', {}, lang), 'file:cancel_edit', { style: 'danger' }).row().buildRows(),
       };
     }
     if (this.state.step === 'edit_max_dl') {
@@ -62,7 +62,7 @@ export class BotFilesActivity extends Activity {
           .header('🔢', i18n.t('manager:files.btn_edit_max_dl', {}, lang))
           .quote(i18n.t('manager:files.ask_max_dl', {}, lang))
           .build(),
-        keyboard: [],
+        keyboard: inlineKeyboard().button(i18n.t('core:nav.cancel', {}, lang), 'file:cancel_edit', { style: 'danger' }).row().buildRows(),
       };
     }
     if (this.state.step === 'edit_expires') {
@@ -71,7 +71,7 @@ export class BotFilesActivity extends Activity {
           .header('⏳', i18n.t('manager:files.btn_edit_expires', {}, lang))
           .quote(i18n.t('manager:files.ask_expires', {}, lang))
           .build(),
-        keyboard: [],
+        keyboard: inlineKeyboard().button(i18n.t('core:nav.cancel', {}, lang), 'file:cancel_edit', { style: 'danger' }).row().buildRows(),
       };
     }
 
@@ -88,7 +88,7 @@ export class BotFilesActivity extends Activity {
         const link = `https://t.me/${publicUsername}?start=${file.secret}`;
         const delText =
           file.deleteAfterSeconds === null || file.deleteAfterSeconds === undefined
-            ? 'Default'
+            ? i18n.t('uploader:wiz.btn_bot_default', {}, lang)
             : file.deleteAfterSeconds === 0
               ? i18n.t('manager:settings.disabled_val', {}, lang)
               : i18n.t('manager:settings.seconds_val', { sec: file.deleteAfterSeconds }, lang);
@@ -120,7 +120,10 @@ export class BotFilesActivity extends Activity {
             {
               icon: '⏳',
               label: i18n.t('manager:files.label_expires', {}, lang),
-              value: file.expiresAt > 0 ? new Date(file.expiresAt * 1000).toISOString().slice(0, 16).replace('T', ' ') : '∞',
+              value:
+                file.expiresAt > 0 && Number.isFinite(new Date(file.expiresAt * 1000).getTime())
+                  ? new Date(file.expiresAt * 1000).toISOString().slice(0, 16).replace('T', ' ')
+                  : '∞',
             },
             { icon: '🛡', label: i18n.t('manager:files.label_health', {}, lang), value: i18n.t(`core:status.${file.vaultStatus || 'healthy'}`, {}, lang) },
             { icon: '📡', label: i18n.t('manager:files.label_status', {}, lang), value: i18n.t(`core:status.${file.isActive ? 'enabled' : 'disabled'}`, {}, lang) },
@@ -158,26 +161,24 @@ export class BotFilesActivity extends Activity {
           .button(i18n.t('manager:files.btn_toggle_active', {}, lang), 'file:toggle')
           .button(i18n.t('manager:files.btn_delete', {}, lang), 'file:delete', { style: 'danger' })
           .row()
-          .button(i18n.t('core:nav.back', {}, lang), 'file:list')
+          .button(i18n.t('uploader:panel.btn_back_list', {}, lang), 'file:list')
           .row();
 
         return { ...msg, keyboard: kb.buildRows() };
       }
     }
 
-    const filter = this.state.filter || 'all';
-    const page = Math.max(0, Number(this.state.page || 0));
+    const filter = this.state.filter === 'issues' ? 'issues' : 'all';
+    const rawPage = Number(this.state.page || 0);
+    const page = Number.isFinite(rawPage) ? Math.max(0, Math.floor(rawPage)) : 0;
     const whereClause =
       filter === 'issues'
         ? and(eq(botFiles.botId, bot.botId), ne(botFiles.vaultStatus, 'healthy'))
         : eq(botFiles.botId, bot.botId);
 
-    const files = await db
-      .select()
-      .from(botFiles)
-      .where(whereClause)
-      .orderBy(desc(botFiles.createdAt))
-      .all();
+    const totalFiles = await db.$count(botFiles, whereClause);
+    const totalPages = Math.max(1, Math.ceil(totalFiles / PAGE_SIZE));
+    const safePage = Math.min(page, totalPages - 1);
 
     const msgBuilder = richMessage().header('📁', i18n.t('manager:files.title', { username: bot.username }, lang));
     const kb = inlineKeyboard()
@@ -185,14 +186,19 @@ export class BotFilesActivity extends Activity {
       .button(i18n.t('manager:files.filter_issues', {}, lang), 'file:filter:issues', { style: filter === 'issues' ? 'danger' : undefined })
       .row();
 
-    if (files.length === 0) {
+    if (totalFiles === 0) {
       msgBuilder.quote(i18n.t('manager:files.empty', { username: bot.username }, lang));
       return { ...msgBuilder.build(), keyboard: kb.buildRows() };
     }
 
-    const totalPages = Math.max(1, Math.ceil(files.length / PAGE_SIZE));
-    const safePage = Math.min(page, totalPages - 1);
-    const slice = files.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);
+    const slice = await db
+      .select()
+      .from(botFiles)
+      .where(whereClause)
+      .orderBy(desc(botFiles.createdAt))
+      .limit(PAGE_SIZE)
+      .offset(safePage * PAGE_SIZE)
+      .all();
 
     for (const f of slice) {
       const icon = f.vaultStatus === 'healthy' ? '📄' : '⚠️';
@@ -216,12 +222,14 @@ export class BotFilesActivity extends Activity {
     if (!bot) return false;
 
     if (data.startsWith('file:filter:')) {
-      await ctx.navigation.updateState(ctx.chatId, { filter: data.split(':')[2], page: 0, fileId: null });
+      const nextFilter = data.split(':')[2] === 'issues' ? 'issues' : 'all';
+      await ctx.navigation.updateState(ctx.chatId, { filter: nextFilter, page: 0, fileId: null, step: null, confirmDelete: false });
       await ctx.navigation.rerender(ctx.chatId, ctx);
       return true;
     }
     if (data.startsWith('file:page:')) {
-      await ctx.navigation.updateState(ctx.chatId, { page: Number(data.split(':')[2] || 0) });
+      const n = Number(data.split(':')[2] || 0);
+      await ctx.navigation.updateState(ctx.chatId, { page: Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0 });
       await ctx.navigation.rerender(ctx.chatId, ctx);
       return true;
     }
@@ -233,16 +241,21 @@ export class BotFilesActivity extends Activity {
         .where(and(eq(botFiles.id, targetFileId), eq(botFiles.botId, bot.botId)))
         .get();
       if (!ownedFile) {
-        await ctx.navigation.updateState(ctx.chatId, { fileId: null, step: null });
+        await ctx.navigation.updateState(ctx.chatId, { fileId: null, step: null, confirmDelete: false });
         await ctx.navigation.rerender(ctx.chatId, ctx);
         return true;
       }
-      await ctx.navigation.updateState(ctx.chatId, { fileId: ownedFile.id, step: null });
+      await ctx.navigation.updateState(ctx.chatId, { fileId: ownedFile.id, step: null, confirmDelete: false });
+      await ctx.navigation.rerender(ctx.chatId, ctx);
+      return true;
+    }
+    if (data === 'file:cancel_edit') {
+      await ctx.navigation.updateState(ctx.chatId, { step: null, confirmDelete: false });
       await ctx.navigation.rerender(ctx.chatId, ctx);
       return true;
     }
     if (data === 'file:list') {
-      await ctx.navigation.updateState(ctx.chatId, { fileId: null, step: null });
+      await ctx.navigation.updateState(ctx.chatId, { fileId: null, step: null, confirmDelete: false });
       await ctx.navigation.rerender(ctx.chatId, ctx);
       return true;
     }
@@ -362,13 +375,14 @@ export class BotFilesActivity extends Activity {
 
     if (this.state.step === 'edit_delete') {
       const val = Number(text);
-      if (!Number.isFinite(val) || val < -1) {
+      const floored = Math.floor(val);
+      if (!Number.isFinite(val) || floored < -1 || floored > 604800) {
         await api.sendMessage({ chat_id: ctx.chatId, ...richMessage().text(i18n.t('core:errors.invalid_input', {}, lang)).build() });
         return true;
       }
       await db
         .update(botFiles)
-        .set({ deleteAfterSeconds: val === -1 ? null : Math.floor(val), updatedAt: new Date() })
+        .set({ deleteAfterSeconds: floored === -1 ? null : floored, updatedAt: new Date() })
         .where(fileWhere)
         .run();
       await ctx.navigation.updateState(ctx.chatId, { step: null });
@@ -377,7 +391,7 @@ export class BotFilesActivity extends Activity {
     }
 
     if (this.state.step === 'edit_caption') {
-      const caption = text.toLowerCase() === 'clear' ? null : text.slice(0, 1024);
+      const caption = text.toLowerCase() === 'clear' ? '' : text.slice(0, 1024);
       await db
         .update(botFiles)
         .set({ caption, updatedAt: new Date() })
@@ -402,7 +416,7 @@ export class BotFilesActivity extends Activity {
 
     if (this.state.step === 'edit_max_dl') {
       const val = Number(text);
-      if (!Number.isFinite(val) || val < 0) {
+      if (!Number.isFinite(val) || val < 0 || val > 1000000000) {
         await api.sendMessage({ chat_id: ctx.chatId, ...richMessage().text(i18n.t('core:errors.invalid_input', {}, lang)).build() });
         return true;
       }
@@ -418,7 +432,7 @@ export class BotFilesActivity extends Activity {
 
     if (this.state.step === 'edit_expires') {
       const hours = Number(text);
-      if (!Number.isFinite(hours) || hours < 0) {
+      if (!Number.isFinite(hours) || hours < 0 || hours > 87600) {
         await api.sendMessage({ chat_id: ctx.chatId, ...richMessage().text(i18n.t('core:errors.invalid_input', {}, lang)).build() });
         return true;
       }

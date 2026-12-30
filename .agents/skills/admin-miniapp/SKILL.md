@@ -12,8 +12,9 @@ description: Covers the redesigned React 19 + Tailwind CSS v4 Admin Mini App (Ho
   - **Responsive Shell (`LayoutShell.jsx`)**: Persistent collapsible right-side sidebar (RTL; left in LTR) on `lg:` viewports (`256px` / `68px` icon rail), fluid workspace up to `1440px`, sticky top bar with Fullscreen toggle, and native accessible `<dialog>` Modal Drawer + Telegram `BackButton` on mobile.
   - **Modular Views (`src/webapp/src/views/`)**: Desktop data tables (`<table>`) for Bots, Users, and Scheduled Deletions, plus 2-column desktop layouts for Broadcast, Sponsor, Admins, and Settings.
   - **Mandatory Destructive Confirmations (`src/webapp/src/components/ConfirmDialog.jsx`)**: Every destructive action in the Mini App (deleting bots, sponsor channels, sub-admins, broadcasts, cancelling active broadcasts, and banning users) MUST use the shared accessible `<dialog>` `ConfirmDialog` component with clear context details and busy-state locking. Never fire destructive API calls on a single click.
-- Language automatically syncs with the user's saved `chats.language_code` via `bootstrap` and persists changes via `setLanguage`.
-- `src/endpoints/admin.js` verifies `ctx.initData.user` against `AdminManager` (root `SUPERADMIN_ID` + `platform_admins` RBAC).
+- Language automatically syncs with the user's saved `chats.language_code` via `bootstrap` and persists changes via `setLanguage`. `bootstrap` is accessible to all authenticated platform admins (even without `dashboard.view`), returning `stats` only with `dashboard.view` and `settings` only with `settings.manage`, while the frontend auto-routes to the first permitted section.
+- `src/endpoints/admin.js` verifies `ctx.initData.user` against `AdminManager` (root `SUPERADMIN_ID` + `platform_admins` RBAC). Root-only UI controls (`AdminsView`, `SettingsView` Danger Zone, Root badge) check `admin.isRootSuperAdmin`.
+- `src/webapp/src/api/client.js` wraps `Telegram.WebApp.Serverless.call` with a 30s timeout guard so hung WebView calls never lock confirmation modals.
 
 ## Sections
 1. **Main Menu (Home Hub)**: Live KPI overview + section cards.

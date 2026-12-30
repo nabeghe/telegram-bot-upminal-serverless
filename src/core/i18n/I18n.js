@@ -33,7 +33,7 @@ export function normalizeLang(code, fallback = 'fa') {
 function getNested(obj, path) {
   let cur = obj;
   for (const part of path.split('.')) {
-    if (cur && typeof cur === 'object' && part in cur) {
+    if (cur && typeof cur === 'object' && Object.hasOwn(cur, part)) {
       cur = cur[part];
     } else {
       return undefined;
@@ -44,9 +44,10 @@ function getNested(obj, path) {
 
 export function interpolate(template, params = {}) {
   if (typeof template !== 'string') return '';
+  const safeParams = params && typeof params === 'object' ? params : {};
   return template.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, key) => {
-    if (params[key] === undefined || params[key] === null) return match;
-    return String(params[key]);
+    if (safeParams[key] === undefined || safeParams[key] === null) return match;
+    return String(safeParams[key]);
   });
 }
 

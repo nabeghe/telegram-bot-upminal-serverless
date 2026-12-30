@@ -1,5 +1,5 @@
 import { db, tasks } from 'sdk';
-import { eq, and, inArray } from 'sdk/db';
+import { eq, and, gt, inArray } from 'sdk/db';
 import {
   chats,
   managedBots,
@@ -105,6 +105,23 @@ export async function purgeBotDataStep(
         .run();
       processed += ids.length;
       if (rows.length < remaining) break;
+    }
+
+    // Delete PV-only copies (vaultChatId > 0) so archived files never leak private chat messages
+    // if adopted by a replacement bot later; only negative channel vault copies are transferable.
+    while (processed < budget) {
+      const remaining = Math.min(limit, budget - processed);
+      const pvRows = await db
+        .select({ id: botFileVaultMessages.id })
+        .from(botFileVaultMessages)
+        .where(and(eq(botFileVaultMessages.botId, id), gt(botFileVaultMessages.vaultChatId, 0)))
+        .limit(remaining)
+        .all();
+      if (!pvRows || pvRows.length === 0) break;
+      const pvIds = pvRows.map((r) => r.id);
+      await db.delete(botFileVaultMessages).where(inArray(botFileVaultMessages.id, pvIds)).run();
+      processed += pvIds.length;
+      if (pvRows.length < remaining) break;
     }
 
     while (processed < budget) {

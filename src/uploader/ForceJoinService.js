@@ -42,6 +42,7 @@ export class ForceJoinService {
    */
   async checkAll({
     bot,
+    relayBotId = null,
     botSettings,
     platformSettings,
     client,
@@ -61,6 +62,7 @@ export class ForceJoinService {
     if (!platformAdmin && platformSettings.sponsorForceJoinEnabled !== false) {
       const sponsorResult = await this._checkGlobalSponsors({
         bot,
+        relayBotId,
         platformSettings,
         userId,
         role,
@@ -114,7 +116,7 @@ export class ForceJoinService {
    * - `soft_once` / `soft_cooldown`: Optional fallback modes for external URLs or channels
    *   where the Manager Bot is not an admin.
    */
-  async _checkGlobalSponsors({ bot, platformSettings, userId, role, isConfirmClick }) {
+  async _checkGlobalSponsors({ bot, relayBotId = null, platformSettings, userId, role, isConfirmClick }) {
     const nowSec = Math.floor(Date.now() / 1000);
     const cacheTtl = Math.max(10, Number(platformSettings.globalForceJoinCacheTtl ?? 180));
 
@@ -133,7 +135,7 @@ export class ForceJoinService {
       if (ch.targetScope === 'selected') {
         if (role === 'manager') return false;
         const ids = Array.isArray(ch.targetBotIds) ? ch.targetBotIds.map(Number) : [];
-        return ids.includes(Number(bot.botId));
+        return ids.includes(Number(bot.botId)) || (relayBotId ? ids.includes(Number(relayBotId)) : false);
       }
       return true;
     });
@@ -377,6 +379,7 @@ export class ForceJoinService {
 
         const isJoined = JOINED_STATUSES.has(status);
         const shouldCount = isJoined && ch.mode === 'quota' && !cached?.counted;
+        let didMarkCounted = false;
 
         if (cached) {
           await db
@@ -388,9 +391,10 @@ export class ForceJoinService {
             })
             .where(eq(botForceJoinMembers.id, cached.id))
             .run();
+          didMarkCounted = shouldCount;
         } else {
           try {
-            await db
+            const ins = await db
               .insert(botForceJoinMembers)
               .values({
                 channelId: ch.id,
@@ -400,17 +404,19 @@ export class ForceJoinService {
                 counted: shouldCount,
                 checkedAt: nowSec,
               })
+              .onConflictDoNothing({ target: [botForceJoinMembers.channelId, botForceJoinMembers.userId] })
               .run();
+            didMarkCounted = shouldCount && (!ins || ins.rowsAffected === undefined || ins.rowsAffected > 0);
           } catch {}
         }
 
-        if (shouldCount) {
+        if (didMarkCounted) {
           const nextJoins = (ch.currentJoins || 0) + 1;
           const reached = ch.targetJoins > 0 && nextJoins >= ch.targetJoins;
           await db
             .update(botForceJoinChannels)
             .set({
-              currentJoins: nextJoins,
+              currentJoins: sql`${botForceJoinChannels.currentJoins} + 1`,
               isActive: reached ? false : ch.isActive,
             })
             .where(eq(botForceJoinChannels.id, ch.id))

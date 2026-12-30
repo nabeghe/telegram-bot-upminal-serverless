@@ -37,7 +37,8 @@ export function useTelegramViewport({ tab, onBackHome }) {
   const platform = wa?.platform || 'unknown';
   const isDesktopPlatform = DESKTOP_PLATFORMS.has(platform);
   const hasTgFs = supportsTelegramFullscreen(wa);
-  const hasBrowserFs = supportsBrowserFullscreen();
+  const insideTelegram = Boolean(wa?.initData);
+  const hasBrowserFs = !insideTelegram && supportsBrowserFullscreen();
   const canFullscreen = hasTgFs || hasBrowserFs;
 
   const [isFullscreen, setIsFullscreen] = useState(() => {
@@ -123,7 +124,6 @@ export function useTelegramViewport({ tab, onBackHome }) {
           } catch {
             // ignore storage errors
           }
-          setIsFullscreen(false);
         } else {
           webApp.requestFullscreen();
           try {
@@ -131,11 +131,10 @@ export function useTelegramViewport({ tab, onBackHome }) {
           } catch {
             // ignore storage errors
           }
-          setIsFullscreen(true);
         }
         return;
       } catch {
-        // Fall through to browser fullscreen if Telegram rejects
+        // Ignore if Telegram client rejects fullscreen
       }
     }
 

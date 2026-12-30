@@ -1,5 +1,5 @@
 import { db, kv } from 'sdk';
-import { eq, and, asc, desc } from 'sdk/db';
+import { eq, and, asc, desc, sql } from 'sdk/db';
 import {
   botAdmins,
   botBatches,
@@ -30,7 +30,7 @@ import {
 } from '../services/ManagedBotService.js';
 import { platformSettingsService } from '../core/settings/PlatformSettings.js';
 import { rateLimiter } from '../core/limits/RateLimiter.js';
-import { detectMedia, uploadHandler } from './UploadHandler.js';
+import { detectMedia, getMaxBatchFiles, uploadHandler } from './UploadHandler.js';
 import { fileDeliveryService } from './FileDeliveryService.js';
 
 const PAGE_SIZE = 10;
@@ -94,8 +94,11 @@ export class InBotAdminPanel {
           ...payload,
         });
         resultMsgId = messageId;
-      } catch {
-        // Fallback to sending a new message
+      } catch (err) {
+        if (/message is not modified/i.test(String(err?.description || ''))) {
+          resultMsgId = messageId;
+        }
+        // Fallback to sending a new message for any other edit error
       }
     }
     if (!resultMsgId) {
@@ -106,6 +109,22 @@ export class InBotAdminPanel {
       await trackAndReplaceBotMenu({ botId, client, chatId, newMessageId: resultMsgId });
     }
     return resultMsgId;
+  }
+
+  _canManageSubAdmin(access, callerId, targetRow) {
+    if (!access?.isActive) return false;
+    if (access.isOwner) return true;
+    if (!targetRow) return false;
+    if (Number(targetRow.userId) === Number(callerId)) return false;
+    const targetPerms = normalizeBotAdminPermissions(targetRow.permissions);
+    return targetPerms.every((p) => hasBotPerm(access, p));
+  }
+
+  _formatExpiry(expiresAt) {
+    if (!expiresAt || expiresAt <= 0) return '∞';
+    const d = new Date(Number(expiresAt) * 1000);
+    if (!Number.isFinite(d.getTime())) return '∞';
+    return d.toISOString().slice(0, 16).replace('T', ' ');
   }
 
   // ---------------------------------------------------------------------------
@@ -198,7 +217,7 @@ export class InBotAdminPanel {
         if (state.targetType === 'file') {
           await deleteFileCascade(bot.botId, state.targetId);
         } else if (state.targetType === 'batch') {
-          await db.delete(botBatches).where(and(eq(botBatches.id, state.targetId), eq(botBatches.botId, bot.botId))).run();
+          await deleteBatchCascade(bot.botId, state.targetId);
         }
       } catch {}
     }
@@ -430,7 +449,49 @@ export class InBotAdminPanel {
 
   async handleWizardMedia({ bot, platformSettings, client, chatId, messages, lang }) {
     const state = await kv.get(wizardKey(bot.botId, chatId)).catch(() => null);
-    if (!state || state.step !== 'media') return false;
+    if (!state) return false;
+
+    // Handle split-poll trailing album items so they append to the wizard draft instead of leaking publicly
+    const firstMgId = messages?.[0]?.media_group_id ? String(messages[0].media_group_id) : null;
+    if (
+      state.step !== 'media' &&
+      firstMgId &&
+      state.mediaGroupId &&
+      state.mediaGroupId === firstMgId &&
+      state.targetType === 'batch' &&
+      state.targetId
+    ) {
+      const batch = await db
+        .select()
+        .from(botBatches)
+        .where(and(eq(botBatches.id, Number(state.targetId)), eq(botBatches.botId, bot.botId)))
+        .get();
+      if (batch) {
+        const currentIds = Array.isArray(batch.fileIds) ? [...batch.fileIds] : [];
+        const maxBatchFiles = getMaxBatchFiles(platformSettings);
+        const vaults = await uploadHandler._loadActiveVaults(bot.botId);
+        for (const msg of messages) {
+          if (maxBatchFiles > 0 && currentIds.length >= maxBatchFiles) break;
+          if (!detectMedia(msg)) continue;
+          const rep = await uploadHandler._replicateMessage({
+            bot,
+            client,
+            vaults,
+            chatId,
+            uploaderUserId: msg.from?.id || bot.ownerUserId,
+            message: msg,
+          });
+          if (rep?.fileId) currentIds.push(rep.fileId);
+        }
+        await db.update(botBatches).set({ fileIds: currentIds }).where(eq(botBatches.id, batch.id)).run();
+        state.fileCount = currentIds.length;
+        state.fileName = `${currentIds.length} files`;
+        await kv.set(wizardKey(bot.botId, chatId), state, { ttl: WIZARD_KV_TTL_SEC });
+      }
+      return true;
+    }
+
+    if (state.step !== 'media') return false;
 
     const draft = await uploadHandler.uploadDraftForWizard({
       bot,
@@ -449,6 +510,7 @@ export class InBotAdminPanel {
       fileCount: draft.fileCount || 1,
       secret: draft.secret,
       caption: draft.caption || null,
+      mediaGroupId: draft.mediaGroupId || null,
       step: draft.targetType === 'file' ? 'caption' : 'password',
     };
     await kv.set(wizardKey(bot.botId, chatId), nextState, { ttl: WIZARD_KV_TTL_SEC });
@@ -461,33 +523,43 @@ export class InBotAdminPanel {
   // ---------------------------------------------------------------------------
   async _renderFilesList({ bot, client, chatId, tab = 'f', page = 0, lang, messageId = null }) {
     const isPacks = tab === 'b';
-    const items = isPacks
+    const rawPage = Number(page);
+    const requestedPage = Number.isFinite(rawPage) ? Math.max(0, Math.floor(rawPage)) : 0;
+
+    const total = isPacks
+      ? await db.$count(botBatches, eq(botBatches.botId, bot.botId))
+      : await db.$count(botFiles, eq(botFiles.botId, bot.botId));
+
+    const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+    const safePage = Math.max(0, Math.min(requestedPage, totalPages - 1));
+    const offset = safePage * PAGE_SIZE;
+
+    const slice = isPacks
       ? await db
           .select()
           .from(botBatches)
-          .where(and(eq(botBatches.botId, bot.botId), eq(botBatches.isActive, true)))
+          .where(eq(botBatches.botId, bot.botId))
           .orderBy(desc(botBatches.createdAt), desc(botBatches.id))
+          .limit(PAGE_SIZE)
+          .offset(offset)
           .all()
       : await db
           .select()
           .from(botFiles)
           .where(eq(botFiles.botId, bot.botId))
           .orderBy(desc(botFiles.createdAt), desc(botFiles.id))
+          .limit(PAGE_SIZE)
+          .offset(offset)
           .all();
 
-    const totalPages = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
-    const safePage = Math.max(0, Math.min(page, totalPages - 1));
-    const offset = safePage * PAGE_SIZE;
-    const slice = items.slice(offset, offset + PAGE_SIZE);
-
     const msgBuilder = richMessage().header('📁', i18n.t('uploader:panel.files_title', {}, lang));
-    if (items.length === 0) {
+    if (total === 0) {
       msgBuilder.quote(i18n.t(isPacks ? 'uploader:panel.packs_empty' : 'uploader:panel.files_empty', {}, lang));
     } else {
       msgBuilder.text(
         i18n.t(
           'uploader:panel.list_summary',
-          { total: items.length, page: safePage + 1, total_pages: totalPages },
+          { total, page: safePage + 1, total_pages: totalPages },
           lang,
         ),
       );
@@ -597,7 +669,7 @@ export class InBotAdminPanel {
       {
         icon: '⏳',
         label: i18n.t('manager:files.label_expires', {}, lang),
-        value: item.expiresAt > 0 ? new Date(item.expiresAt * 1000).toISOString().slice(0, 16).replace('T', ' ') : '∞',
+        value: this._formatExpiry(item.expiresAt),
       },
       { icon: '📡', label: i18n.t('manager:files.label_status', {}, lang), value: i18n.t(`core:status.${item.isActive ? 'enabled' : 'disabled'}`, {}, lang) },
       { icon: '🔗', label: i18n.t('manager:files.label_link', {}, lang), value: link, code: true },
@@ -814,13 +886,21 @@ export class InBotAdminPanel {
 
     if (text.startsWith('@') && text.length > 2) {
       const uname = text.slice(1).toLowerCase();
-      const bc = await db.select().from(botChats).where(eq(botChats.botId, bot.botId)).all();
-      const matchBotChat = bc.find((c) => c.username && c.username.toLowerCase() === uname);
+      const matchBotChat = await db
+        .select()
+        .from(botChats)
+        .where(and(eq(botChats.botId, bot.botId), sql`LOWER(COALESCE(${botChats.username}, '')) = ${uname}`))
+        .limit(1)
+        .get();
       if (matchBotChat) {
         return { userId: Number(matchBotChat.chatId), label: matchBotChat.name || `@${matchBotChat.username}` };
       }
-      const allChats = await db.select().from(chats).where(eq(chats.type, 'private')).all();
-      const matchGlobal = allChats.find((c) => c.username && c.username.toLowerCase() === uname);
+      const matchGlobal = await db
+        .select()
+        .from(chats)
+        .where(and(eq(chats.type, 'private'), sql`LOWER(COALESCE(${chats.username}, '')) = ${uname}`))
+        .limit(1)
+        .get();
       if (matchGlobal) {
         const label =
           [matchGlobal.firstName, matchGlobal.lastName].filter(Boolean).join(' ') || `@${matchGlobal.username}`;
@@ -1008,6 +1088,19 @@ export class InBotAdminPanel {
         .where(eq(botForceJoinChannels.id, existing.id))
         .run();
     } else {
+      const settings = await platformSettingsService.getAll();
+      const maxFj = Number(settings.maxForceJoinPerBot || 5);
+      const currentCount = await db.$count(botForceJoinChannels, eq(botForceJoinChannels.botId, bot.botId));
+      if (currentCount >= maxFj) {
+        await kv.delete(fjWizardKey(bot.botId, chatId)).catch(() => {});
+        await this._setPending(bot.botId, chatId, null);
+        await client.sendMessage({
+          chat_id: chatId,
+          ...richMessage().quote(i18n.t('manager:force_join.limit_reached', { max: maxFj }, lang)).build(),
+        });
+        await this._renderForceJoinList({ bot, client, chatId, lang, messageId });
+        return;
+      }
       await db
         .insert(botForceJoinChannels)
         .values({
@@ -1293,7 +1386,7 @@ export class InBotAdminPanel {
       }
 
       if (action === 'cap') {
-        if (parts[3] === 'clear') state.caption = null;
+        if (parts[3] === 'clear') state.caption = '';
         state.step = 'password';
       } else if (action === 'pwd') {
         state.password = null;
@@ -1372,6 +1465,7 @@ export class InBotAdminPanel {
       const table = isPack ? botBatches : botFiles;
 
       if (action === 'open') {
+        await this._setPending(bot.botId, chatId, null);
         await this._renderItemDetail({ bot, client, chatId, kind, itemId: Number(parts[3]), access, lang, messageId });
         await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
         return true;
@@ -1516,6 +1610,10 @@ export class InBotAdminPanel {
         const rowId = Number(parts[3]);
         const row = await db.select().from(botAdmins).where(and(eq(botAdmins.id, rowId), eq(botAdmins.botId, bot.botId))).get();
         if (row) {
+          if (!this._canManageSubAdmin(access, callbackQuery.from?.id, row)) {
+            await client.answerCallbackQuery({ callback_query_id: callbackQuery.id, text: i18n.t('core:errors.unauthorized', {}, lang), show_alert: true });
+            return true;
+          }
           await db.update(botAdmins).set({ canUpload: !(row.canUpload !== false) }).where(eq(botAdmins.id, row.id)).run();
         }
         await this._renderAdminDetail({ bot, client, chatId, rowId, lang, messageId });
@@ -1527,8 +1625,7 @@ export class InBotAdminPanel {
         const perm = parts[4];
         const row = await db.select().from(botAdmins).where(and(eq(botAdmins.id, rowId), eq(botAdmins.botId, bot.botId))).get();
         if (row && BOT_ADMIN_PERMISSIONS.includes(perm)) {
-          // Sub-admins cannot modify their own permissions or grant permissions they do not possess
-          if (!access.isOwner && (Number(row.userId) === Number(callbackQuery.from.id) || !hasBotPerm(access, perm))) {
+          if (!this._canManageSubAdmin(access, callbackQuery.from?.id, row) || (!access.isOwner && !hasBotPerm(access, perm))) {
             await client.answerCallbackQuery({ callback_query_id: callbackQuery.id, text: i18n.t('core:errors.unauthorized', {}, lang), show_alert: true });
             return true;
           }
@@ -1549,7 +1646,7 @@ export class InBotAdminPanel {
           await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
           return true;
         }
-        if (!access.isOwner && Number(row.userId) === Number(callbackQuery.from.id)) {
+        if (!this._canManageSubAdmin(access, callbackQuery.from?.id, row)) {
           await client.answerCallbackQuery({ callback_query_id: callbackQuery.id, text: i18n.t('core:errors.unauthorized', {}, lang), show_alert: true });
           return true;
         }
@@ -1574,6 +1671,10 @@ export class InBotAdminPanel {
           await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
           return true;
         }
+        if (!this._canManageSubAdmin(access, callbackQuery.from?.id, row)) {
+          await client.answerCallbackQuery({ callback_query_id: callbackQuery.id, text: i18n.t('core:errors.unauthorized', {}, lang), show_alert: true });
+          return true;
+        }
         const msg = richMessage()
           .header('🗑', row.label || String(row.userId))
           .quote(i18n.t('manager:bot_admins.confirm_remove', { name: row.label || String(row.userId) }, lang))
@@ -1583,12 +1684,17 @@ export class InBotAdminPanel {
           .row()
           .button(i18n.t('core:nav.cancel', {}, lang), `adm:admins:open:${rowId}`)
           .row();
-        await this._sendOrEdit(client, chatId, messageId, { ...msg, reply_markup: kb.build() });
+        await this._editOrSend(client, chatId, messageId, { ...msg, reply_markup: kb.buildMarkup() }, { botId: bot.botId });
         await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
         return true;
       }
       if (action === 'delok') {
         const rowId = Number(parts[3]);
+        const row = await db.select().from(botAdmins).where(and(eq(botAdmins.id, rowId), eq(botAdmins.botId, bot.botId))).get();
+        if (row && !this._canManageSubAdmin(access, callbackQuery.from?.id, row)) {
+          await client.answerCallbackQuery({ callback_query_id: callbackQuery.id, text: i18n.t('core:errors.unauthorized', {}, lang), show_alert: true });
+          return true;
+        }
         await db.delete(botAdmins).where(and(eq(botAdmins.id, rowId), eq(botAdmins.botId, bot.botId))).run();
         await this._renderAdminsList({ bot, client, chatId, page: 0, lang, messageId });
         await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
@@ -1625,6 +1731,17 @@ export class InBotAdminPanel {
         return true;
       }
       if (action === 'add') {
+        const settings = await platformSettingsService.getAll();
+        const maxFj = Number(settings.maxForceJoinPerBot || 5);
+        const currentCount = await db.$count(botForceJoinChannels, eq(botForceJoinChannels.botId, bot.botId));
+        if (currentCount >= maxFj) {
+          await client.answerCallbackQuery({
+            callback_query_id: callbackQuery.id,
+            text: i18n.t('manager:force_join.limit_reached', { max: maxFj }, lang),
+            show_alert: true,
+          });
+          return true;
+        }
         const state = { step: 'ask_chat' };
         await kv.set(fjWizardKey(bot.botId, chatId), state, { ttl: WIZARD_KV_TTL_SEC });
         await this._setPending(bot.botId, chatId, 'adm:fj');
@@ -1667,7 +1784,7 @@ export class InBotAdminPanel {
           .row()
           .button(i18n.t('core:nav.cancel', {}, lang), 'adm:fj:list')
           .row();
-        await this._sendOrEdit(client, chatId, messageId, { ...msg, reply_markup: kb.build() });
+        await this._editOrSend(client, chatId, messageId, { ...msg, reply_markup: kb.buildMarkup() }, { botId: bot.botId });
         await client.answerCallbackQuery({ callback_query_id: callbackQuery.id });
         return true;
       }
@@ -1788,8 +1905,9 @@ export class InBotAdminPanel {
             if (mode === 'fa' || mode === 'en') cur.language = mode;
           });
         }
-        await this._renderSettingsHome({ bot, client, chatId, lang, messageId });
-        await client.answerCallbackQuery({ callback_query_id: callbackQuery.id, text: i18n.t('manager:settings.saved_ok', {}, lang) });
+        const nextLang = mode === 'fa' || mode === 'en' ? mode : lang;
+        await this._renderSettingsHome({ bot, client, chatId, lang: nextLang, messageId });
+        await client.answerCallbackQuery({ callback_query_id: callbackQuery.id, text: i18n.t('manager:settings.saved_ok', {}, nextLang) });
         return true;
       }
       if (action === 'msgs') {
@@ -1880,7 +1998,7 @@ export class InBotAdminPanel {
       }
 
       const target = await this._resolveTargetUser(message, bot);
-      if (!target?.userId) {
+      if (!target?.userId || Number(target.userId) === Number(bot.ownerUserId) || Number(target.userId) === Number(bot.botId)) {
         await client.sendMessage({
           chat_id: chatId,
           ...richMessage().quote(i18n.t('manager:bot_admins.user_not_found', {}, lang)).build(),
@@ -1896,9 +2014,19 @@ export class InBotAdminPanel {
 
       let rowId;
       if (existing) {
+        if (!this._canManageSubAdmin(access, message.from?.id, existing)) {
+          await client.sendMessage({
+            chat_id: chatId,
+            ...richMessage().quote(i18n.t('core:errors.unauthorized', {}, lang)).build(),
+          });
+          return true;
+        }
         await db.update(botAdmins).set({ label: target.label, canUpload: true }).where(eq(botAdmins.id, existing.id)).run();
         rowId = existing.id;
       } else {
+        const initialPerms = access.isOwner
+          ? [...DEFAULT_SUBADMIN_PERMISSIONS]
+          : DEFAULT_SUBADMIN_PERMISSIONS.filter((p) => hasBotPerm(access, p));
         const ins = await db
           .insert(botAdmins)
           .values({
@@ -1906,7 +2034,7 @@ export class InBotAdminPanel {
             userId: target.userId,
             label: target.label,
             canUpload: true,
-            permissions: [...DEFAULT_SUBADMIN_PERMISSIONS],
+            permissions: initialPerms,
           })
           .returning({ id: botAdmins.id });
         rowId = ins?.[0]?.id;
@@ -2028,25 +2156,26 @@ export class InBotAdminPanel {
       let patch = null;
       if (field === 'del') {
         const val = Number(text);
-        if (!Number.isFinite(val) || val < -1) {
+        const floored = Math.floor(val);
+        if (!Number.isFinite(val) || floored < -1 || floored > 604800) {
           await client.sendMessage({ chat_id: chatId, ...richMessage().text(i18n.t('core:errors.invalid_input', {}, lang)).build() });
           return true;
         }
-        patch = { deleteAfterSeconds: val === -1 ? null : Math.floor(val) };
+        patch = { deleteAfterSeconds: floored === -1 ? null : floored };
       } else if (field === 'cap' && !isPack) {
-        patch = { caption: text.toLowerCase() === 'clear' ? null : text.slice(0, 1024) };
+        patch = { caption: text.toLowerCase() === 'clear' ? '' : text.slice(0, 1024) };
       } else if (field === 'pwd') {
         patch = { password: text.toLowerCase() === 'clear' ? null : text.slice(0, 64) };
       } else if (field === 'maxdl') {
         const val = Number(text);
-        if (!Number.isFinite(val) || val < 0) {
+        if (!Number.isFinite(val) || val < 0 || val > 1000000000) {
           await client.sendMessage({ chat_id: chatId, ...richMessage().text(i18n.t('core:errors.invalid_input', {}, lang)).build() });
           return true;
         }
         patch = { maxDownloads: Math.floor(val) === 0 ? null : Math.floor(val) };
       } else if (field === 'exp') {
         const hours = Number(text);
-        if (!Number.isFinite(hours) || hours < 0) {
+        if (!Number.isFinite(hours) || hours < 0 || hours > 87600) {
           await client.sendMessage({ chat_id: chatId, ...richMessage().text(i18n.t('core:errors.invalid_input', {}, lang)).build() });
           return true;
         }
@@ -2080,14 +2209,14 @@ export class InBotAdminPanel {
       if (!text) return true;
 
       if (state.step === 'caption') {
-        state.caption = text.toLowerCase() === 'clear' ? null : text.slice(0, 1024);
+        state.caption = text.toLowerCase() === 'clear' ? '' : text.slice(0, 1024);
         state.step = 'password';
       } else if (state.step === 'password') {
         state.password = text.toLowerCase() === 'clear' ? null : text.slice(0, 64);
         state.step = 'max_dl';
       } else if (state.step === 'max_dl') {
         const val = Number(text);
-        if (!Number.isFinite(val) || val < 0) {
+        if (!Number.isFinite(val) || val < 0 || val > 1000000000) {
           await client.sendMessage({ chat_id: chatId, ...richMessage().text(i18n.t('core:errors.invalid_input', {}, lang)).build() });
           return true;
         }
@@ -2095,7 +2224,7 @@ export class InBotAdminPanel {
         state.step = 'expires';
       } else if (state.step === 'expires') {
         const hours = Number(text);
-        if (!Number.isFinite(hours) || hours < 0) {
+        if (!Number.isFinite(hours) || hours < 0 || hours > 87600) {
           await client.sendMessage({ chat_id: chatId, ...richMessage().text(i18n.t('core:errors.invalid_input', {}, lang)).build() });
           return true;
         }
@@ -2104,11 +2233,12 @@ export class InBotAdminPanel {
         state.step = 'auto_del';
       } else if (state.step === 'auto_del') {
         const sec = Number(text);
-        if (!Number.isFinite(sec) || sec < -1) {
+        const floored = Math.floor(sec);
+        if (!Number.isFinite(sec) || floored < -1 || floored > 604800) {
           await client.sendMessage({ chat_id: chatId, ...richMessage().text(i18n.t('core:errors.invalid_input', {}, lang)).build() });
           return true;
         }
-        state.deleteAfterSeconds = sec === -1 ? null : Math.floor(sec);
+        state.deleteAfterSeconds = floored === -1 ? null : floored;
         state.step = 'protect';
       } else {
         return true;
@@ -2133,6 +2263,13 @@ export class InBotAdminPanel {
         if (!lookupId) return true;
         try {
           const info = await client.getChat({ chat_id: lookupId });
+          if (!['channel', 'group', 'supergroup'].includes(info?.type)) {
+            throw new Error('Target must be a channel or group');
+          }
+          const member = await client.getChatMember({ chat_id: Number(info.id), user_id: Number(bot.botId) });
+          if (!['administrator', 'creator'].includes(member?.status)) {
+            throw new Error('Bot must be an administrator in this channel/group');
+          }
           state.chatId = Number(info.id);
           state.suggestedTitle = (info.title || info.username || String(info.id)).slice(0, 64);
           state.publicUsername = info.username || null;
@@ -2167,7 +2304,12 @@ export class InBotAdminPanel {
       }
 
       if (state.step === 'ask_link') {
-        if (!/^https?:\/\//i.test(text)) {
+        let validUrl = false;
+        try {
+          const u = new URL(text);
+          validUrl = (u.protocol === 'https:' || u.protocol === 'http:') && Boolean(u.hostname) && !/\s/.test(text);
+        } catch {}
+        if (!validUrl) {
           await client.sendMessage({
             chat_id: chatId,
             ...richMessage().text(i18n.t('core:errors.invalid_input', {}, lang)).build(),

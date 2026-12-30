@@ -29,12 +29,13 @@ export function AdminsView({
       </Panel>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {admin?.isSuperAdmin && (
+        {admin?.isRootSuperAdmin && (
           <div className="lg:col-span-5">
             <Panel title={t.admins.addAdmin}>
               <form onSubmit={onAddAdmin} className="space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <input
+                    dir="ltr"
                     className={INPUT_CLS}
                     placeholder={t.admins.userIdPh}
                     value={adminForm.userId}
@@ -82,7 +83,7 @@ export function AdminsView({
           </div>
         )}
 
-        <div className={admin?.isSuperAdmin ? 'lg:col-span-7' : 'lg:col-span-12'}>
+        <div className={admin?.isRootSuperAdmin ? 'lg:col-span-7' : 'lg:col-span-12'}>
           <Panel title={`${t.admins.listTitle} (${items.length})`}>
             {items.length === 0 ? (
               <EmptyState text={t.admins.empty} />
@@ -97,13 +98,14 @@ export function AdminsView({
                       <div className="font-semibold text-sm text-zinc-100">
                         {a.label || a.userId}
                       </div>
-                      <div className="text-xs text-zinc-500 font-mono mt-1 truncate">
+                      <div className="text-xs text-zinc-400 font-mono mt-1 truncate">
                         {a.userId} • {(a.permissions || []).join(', ')}
                       </div>
                     </div>
-                    {admin?.isSuperAdmin && (
+                    {admin?.isRootSuperAdmin && (
                       <button
                         type="button"
+                        aria-label={t.bots.delete}
                         onClick={() => setConfirmAdmin(a)}
                         className="w-9 h-9 rounded-lg bg-red-500/12 hover:bg-red-500/20 border border-red-500/25 text-red-400 flex items-center justify-center shrink-0 cursor-pointer"
                       >

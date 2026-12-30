@@ -2,5 +2,5 @@
   "title": "پنل مدیریت آپمینال",
   "desc": "برای مدیریت کامل کاربران، ربات‌های ساخته‌شده، جوین اجباری سراسری (حمایتی)، ادمین‌ها و تنظیمات پلتفرم، مینی‌اپ زیر را باز کنید.",
   "btn_open_miniapp": "🛡 ورود به پنل مدیریت",
-  "miniapp_missing": "⚠️ آدرس مینی‌اپ (MINIAPP_URL) تنظیم نشده است. ابتدا پروژه را با `npm run deploy` دیپلوی کنید یا `MINIAPP_URL` را در `.env` قرار دهید."
+  "miniapp_missing": "⚠️ آدرس مینی‌اپ (<code>MINIAPP_URL</code>) تنظیم نشده است. ابتدا پروژه را با <code>npm run deploy</code> دیپلوی کنید یا <code>MINIAPP_URL</code> را در <code>.env</code> قرار دهید."
 }

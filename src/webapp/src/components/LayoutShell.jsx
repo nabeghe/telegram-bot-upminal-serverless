@@ -92,7 +92,12 @@ export function LayoutShell({
     return () => mq.removeEventListener?.('change', onChange);
   }, [closeDrawer]);
 
-  const activeMeta = menuSections.find((m) => m.id === tab) || menuSections[0];
+  // Close mobile drawer automatically when navigating tabs (e.g. Telegram native BackButton)
+  useEffect(() => {
+    closeDrawer();
+  }, [tab, closeDrawer]);
+
+  const activeMeta = menuSections.find((m) => m.id === tab) || menuSections[0] || { label: t.brand };
   const BackIcon = isRtl ? ArrowRight : ArrowLeft;
   const CollapseIcon = isRtl
     ? collapsed
@@ -207,16 +212,17 @@ export function LayoutShell({
             <div className="min-w-0">
               <div className="font-mono text-[11px] text-zinc-300 truncate">ID: {admin?.userId}</div>
               <div className="text-[10px] text-zinc-500">
-                {admin?.isSuperAdmin ? t.rootBadge : t.subAdminBadge}
+                {admin?.isRootSuperAdmin ? t.rootBadge : t.subAdminBadge}
               </div>
             </div>
             <button
               type="button"
               onClick={onToggleLanguage}
+              aria-label={lang === 'fa' ? 'English' : 'فارسی'}
               className="px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-zinc-200 flex items-center gap-1.5 shrink-0"
             >
               <Globe className="w-3.5 h-3.5" />
-              <span>{lang === 'fa' ? 'EN' : 'فا'}</span>
+              <span>{lang === 'fa' ? 'EN' : 'FA'}</span>
             </button>
           </div>
         </nav>
@@ -280,7 +286,7 @@ export function LayoutShell({
                   {admin?.userId}
                 </div>
                 <div className="text-[11px] text-zinc-500 truncate">
-                  {admin?.isSuperAdmin ? t.rootBadge : t.subAdminBadge}
+                  {admin?.isRootSuperAdmin ? t.rootBadge : t.subAdminBadge}
                 </div>
               </div>
               <button
@@ -369,6 +375,7 @@ export function LayoutShell({
               <button
                 type="button"
                 onClick={onToggleLanguage}
+                aria-label={lang === 'fa' ? 'English' : 'فارسی'}
                 className="lg:hidden h-9 px-2.5 rounded-lg bg-[#111114] hover:bg-[#18181d] border border-white/[0.08] text-xs font-medium text-zinc-200 flex items-center gap-1.5"
               >
                 <Globe className="w-3.5 h-3.5 text-zinc-400" />
@@ -388,10 +395,10 @@ export function LayoutShell({
           </div>
         </header>
 
-        {/* Accessible Live Toast */}
+        {/* Accessible Live Toast (safe-area aware for Telegram 8.0+ Fullscreen) */}
         <div
           aria-live="polite"
-          className="fixed top-16 left-1/2 -translate-x-1/2 z-50 pointer-events-none"
+          className="fixed top-tg-toast left-1/2 -translate-x-1/2 z-50 pointer-events-none"
         >
           {toast && (
             <div className="bg-zinc-100 text-zinc-950 text-xs font-semibold px-4 py-2 rounded-full shadow-2xl border border-white/20">
@@ -401,7 +408,7 @@ export function LayoutShell({
         </div>
 
         {/* Main Workspace Canvas */}
-        <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 lg:px-6 py-5 pb-tg-safe">
+        <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 lg:px-6 px-tg-safe py-5 pb-tg-safe">
           {children}
         </main>
       </div>

@@ -4,6 +4,8 @@ import { managedBots } from '../../tgcloud/schema.js';
 import { Activity } from '../core/activity/Activity.js';
 import { i18n } from '../core/i18n/I18n.js';
 import { richMessage, inlineKeyboard } from '../core/ui/RichMessage.js';
+import { platformSettingsService } from '../core/settings/PlatformSettings.js';
+import { getUserBotQuota } from '../services/ManagedBotService.js';
 
 const RELAY_TEMPLATE_VARS = {
   relay_redirect_message: '{user_name}, {bot_username}, {relay_username}, {link}, {secret}',
@@ -124,8 +126,12 @@ export class BotRelayActivity extends Activity {
     if (!bot) return false;
 
     if (data === 'relay:create_new') {
-      await kv.set(`pending_bot_role:${ctx.userId}`, { role: 'relay', targetBotId: bot.botId }, { ttl: 600 });
-      await ctx.navigation.navigate(ctx.chatId, 'create_bot', {}, ctx);
+      const settings = await platformSettingsService.getAll();
+      const quota = await getUserBotQuota(ctx.userId, settings);
+      if (settings.allowNewBots && quota.canCreate) {
+        await kv.set(`pending_bot_role:${ctx.userId}`, { role: 'relay', targetBotId: bot.botId }, { ttl: 600 });
+      }
+      await ctx.navigation.navigate(ctx.chatId, 'create_bot', { isRelay: true }, ctx);
       return true;
     }
 
@@ -137,6 +143,33 @@ export class BotRelayActivity extends Activity {
 
     if (data.startsWith('relay:assign:')) {
       const relayBotId = Number(data.split(':')[2]);
+      if (!relayBotId || relayBotId === Number(bot.botId) || bot.role === 'relay') {
+        await api.answerCallbackQuery({
+          callback_query_id: callbackQuery.id,
+          text: i18n.t('core:errors.invalid_input', {}, lang),
+          show_alert: true,
+        });
+        return true;
+      }
+      const targetRelay = await db
+        .select()
+        .from(managedBots)
+        .where(and(eq(managedBots.botId, relayBotId), eq(managedBots.ownerUserId, Number(ctx.userId))))
+        .get();
+      if (!targetRelay) {
+        await api.answerCallbackQuery({
+          callback_query_id: callbackQuery.id,
+          text: i18n.t('core:errors.unknown_action', {}, lang),
+          show_alert: true,
+        });
+        return true;
+      }
+      // Detach any existing relays that pointed to this bot to prevent relay chains/loops
+      await db
+        .update(managedBots)
+        .set({ targetBotId: null, updatedAt: new Date() })
+        .where(eq(managedBots.targetBotId, relayBotId))
+        .run();
       await db
         .update(managedBots)
         .set({ role: 'relay', targetBotId: bot.botId, updatedAt: new Date() })

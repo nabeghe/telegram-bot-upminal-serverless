@@ -18,12 +18,17 @@ export class AdminLaunchActivity extends Activity {
       };
     }
 
-    const miniAppUrl = process.env.MINIAPP_URL || '';
-    if (!miniAppUrl) {
+    const miniAppUrl = String(process.env.MINIAPP_URL || '').trim();
+    let validMiniAppUrl = false;
+    try {
+      const parsed = new URL(miniAppUrl);
+      validMiniAppUrl = parsed.protocol === 'https:' && Boolean(parsed.hostname);
+    } catch {}
+    if (!validMiniAppUrl) {
       return {
         ...richMessage()
           .header('🛡', i18n.t('admin:title', {}, lang))
-          .quote(i18n.t('admin:miniapp_missing', {}, lang))
+          .quote(i18n.t('admin:miniapp_missing', {}, lang), { raw: true })
           .build(),
         keyboard: [],
       };

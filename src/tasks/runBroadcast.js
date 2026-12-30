@@ -96,20 +96,36 @@ export default async function runBroadcast(input = {}, ctx = {}) {
 
     const isManager = job.targetType === 'manager';
     const targetTable = isManager ? chats : botChats;
-    const conditions = buildRecipientWhereConditions(targetTable, {
-      targetType: job.targetType,
-      targetBotId: job.targetBotId,
-      filters,
-      cursorRowId,
-    });
+    let activeBotIds = null;
+    if (job.targetType === 'all_bots') {
+      const activeRows = await db
+        .select({ botId: managedBots.botId })
+        .from(managedBots)
+        .where(eq(managedBots.status, 'active'))
+        .all();
+      activeBotIds = activeRows.map((b) => Number(b.botId));
+    }
 
-    const batch = await db
-      .select()
-      .from(targetTable)
-      .where(and(...conditions))
-      .orderBy(asc(targetTable.id))
-      .limit(BATCH_SIZE)
-      .all();
+    const batch =
+      job.targetType === 'all_bots' && (!activeBotIds || activeBotIds.length === 0)
+        ? []
+        : await db
+            .select()
+            .from(targetTable)
+            .where(
+              and(
+                ...buildRecipientWhereConditions(targetTable, {
+                  targetType: job.targetType,
+                  targetBotId: job.targetBotId,
+                  activeBotIds,
+                  filters,
+                  cursorRowId,
+                }),
+              ),
+            )
+            .orderBy(asc(targetTable.id))
+            .limit(BATCH_SIZE)
+            .all();
 
     hasMore = batch.length === BATCH_SIZE;
     const clientCache = new Map();

@@ -1,5 +1,5 @@
 import { db, api } from 'sdk';
-import { eq, and, desc } from 'sdk/db';
+import { eq, and, desc, inArray } from 'sdk/db';
 import { userVaults, botVaultChannels, managedBots } from '../../tgcloud/schema.js';
 import { Activity } from '../core/activity/Activity.js';
 import { i18n } from '../core/i18n/I18n.js';
@@ -15,7 +15,8 @@ export class MyVaultsActivity extends Activity {
   async render(ctx) {
     const lang = ctx.lang || 'fa';
     const uid = Number(ctx.userId);
-    const page = Math.max(0, Number(this.state.page || 0));
+    const rawPage = Number(this.state.page || 0);
+    const page = Number.isFinite(rawPage) ? Math.max(0, Math.floor(rawPage)) : 0;
 
     const vaults = await db
       .select()
@@ -53,13 +54,20 @@ export class MyVaultsActivity extends Activity {
         .all();
       const botMap = new Map(ownedBots.map((b) => [Number(b.botId), b.username]));
 
+      const sliceChatIds = slice.map((v) => v.chatId);
+      const allLinks = sliceChatIds.length > 0
+        ? await db.select().from(botVaultChannels).where(inArray(botVaultChannels.chatId, sliceChatIds)).all()
+        : [];
+      const linksByChat = new Map();
+      for (const l of allLinks) {
+        const key = Number(l.chatId);
+        if (!linksByChat.has(key)) linksByChat.set(key, []);
+        linksByChat.get(key).push(l);
+      }
+
       for (let i = 0; i < slice.length; i += 1) {
         const v = slice[i];
-        const links = await db
-          .select()
-          .from(botVaultChannels)
-          .where(eq(botVaultChannels.chatId, v.chatId))
-          .all();
+        const links = linksByChat.get(Number(v.chatId)) || [];
         const linkedNames = links
           .map((l) => botMap.get(Number(l.botId)))
           .filter(Boolean)
@@ -93,7 +101,8 @@ export class MyVaultsActivity extends Activity {
     }
 
     if (data.startsWith('mv:page:')) {
-      const page = Math.max(0, Number(data.split(':')[2] || 0));
+      const n = Number(data.split(':')[2] || 0);
+      const page = Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
       await ctx.navigation.updateState(ctx.chatId, { page });
       await ctx.navigation.rerender(ctx.chatId, ctx);
       return true;
@@ -109,7 +118,7 @@ export class MyVaultsActivity extends Activity {
       if (v) {
         await api.answerCallbackQuery({
           callback_query_id: callbackQuery.id,
-          text: `${v.title || v.chatId}\nID: ${v.chatId}`,
+          text: `${v.title || v.chatId}\nID: ${v.chatId}`.slice(0, 200),
           show_alert: true,
         });
       }
@@ -124,10 +133,15 @@ export class MyVaultsActivity extends Activity {
         .where(and(eq(userVaults.id, id), eq(userVaults.ownerUserId, uid)))
         .get();
       if (v) {
+        await db
+          .update(botVaultChannels)
+          .set({ userVaultId: null })
+          .where(eq(botVaultChannels.userVaultId, id))
+          .run();
         await db.delete(userVaults).where(eq(userVaults.id, id)).run();
         await api.answerCallbackQuery({
           callback_query_id: callbackQuery.id,
-          text: i18n.t('manager:my_vaults.removed_ok', { title: v.title || v.chatId }, lang),
+          text: i18n.t('manager:my_vaults.removed_ok', { title: v.title || v.chatId }, lang).slice(0, 200),
         });
       }
       await ctx.navigation.rerender(ctx.chatId, ctx);
